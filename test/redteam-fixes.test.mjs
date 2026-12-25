@@ -796,9 +796,9 @@ test("P1-4: when unifiedConversation=false, WebChat endpoints and WakeLoop share
 // ==================== P1-5: 动态睡眠锁精准边界（时段 + 转述 + 否定 + 分句） ====================
 
 test("P1-5: dynamic sleep lock restricts to evening/night window and filters reported speech & negations", () => {
-  const daytime10am = new Date(2026, 11, 16, 10, 0, 0).getTime();
-  const evening2130 = new Date(2026, 11, 16, 21, 30, 0).getTime();
-  const lateNight0230 = new Date(2026, 11, 17, 2, 30, 0).getTime();
+  const daytime10am = new Date("2026-12-16T10:00:00+08:00").getTime();
+  const evening2130 = new Date("2026-12-16T21:30:00+08:00").getTime();
+  const lateNight0230 = new Date("2026-12-17T02:30:00+08:00").getTime();
 
   // Daytime MUST NOT trigger sleep lock (prevents 22-hour false lock)
   assert.equal(detectSleepSignal("好困", { nowMs: daytime10am }), false);

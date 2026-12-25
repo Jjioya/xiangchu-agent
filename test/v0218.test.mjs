@@ -13,6 +13,7 @@ import {
   formatHistoryTimeAnchor,
   formatDepth2ClockLine,
   MAX_DEPTH2_CLOCK_LINE_CHARS,
+  getBeijingDateParts,
 } from "../src/core/clock.mjs";
 import { ChatEngine } from "../src/core/chat-engine.mjs";
 import { LlmRouter } from "../src/llm/router.mjs";
@@ -383,7 +384,7 @@ test("5. v0.2.18 my_wake_schedule Plan A: 2-level priority overwrite lock, legac
   const ledgerPath = path.join(tmpDir, "wake-ledger.json");
   const store = new SessionStore(dbPath);
   const runtimeCfg = makeRuntimeConfig();
-  const baseNow = new Date(2026, 11, 18, 14, 0, 0).getTime();
+  const baseNow = new Date("2026-12-18T14:00:00+08:00").getTime();
 
   const llmRouter = new LlmRouter(() => runtimeCfg, {
     mockResponder: async () => ({
@@ -508,7 +509,7 @@ test("5. v0.2.18 my_wake_schedule Plan A: 2-level priority overwrite lock, legac
     assert.equal(cancelled.priority, null);
 
     // 5h. priority: "important" 不绕过深夜静默（quietHoursRespectSelfSchedule: true 照常顺延至次日 08:00）
-    const lateEvening = new Date(2026, 11, 18, 22, 30, 0).getTime();
+    const lateEvening = new Date("2026-12-18T22:30:00+08:00").getTime();
     const lateImp = worker.handleSelfSchedule(
       { action: "set", minutesFromNow: 30, note: "重要但落静默期", priority: "important" },
       { now: lateEvening }
@@ -516,9 +517,9 @@ test("5. v0.2.18 my_wake_schedule Plan A: 2-level priority overwrite lock, legac
     assert.equal(lateImp.ok, true);
     assert.equal(lateImp.deferredForQuietHours, true);
     assert.equal(lateImp.priority, "important");
-    const deferredDate = new Date(lateImp.effectiveScheduledAt);
-    assert.equal(deferredDate.getHours(), 8);
-    assert.equal(deferredDate.getMinutes(), 0);
+    const deferredParts = getBeijingDateParts(lateImp.effectiveScheduledAt);
+    assert.equal(deferredParts?.hour, 8);
+    assert.equal(deferredParts?.minute, 0);
   } finally {
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

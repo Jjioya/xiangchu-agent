@@ -17,6 +17,7 @@ import { ReadOnlyMemoryClient } from "../src/core/memory-client.mjs";
 import { LlmRouter } from "../src/llm/router.mjs";
 import { ChatEngine } from "../src/core/chat-engine.mjs";
 import { buildLateNightAmbientHint } from "../src/core/prompt-slot.mjs";
+import { getBeijingDateParts } from "../src/core/clock.mjs";
 import {
   PrivateWorkspace,
   checkPrivateWorkspaceIsolation,
@@ -602,7 +603,7 @@ test("Real presence_state, Watchdog overdue detection, late-night soft hint (no 
     logger: { info() {}, warn() {}, error() {} },
   });
 
-  let fakeNow = new Date(2026, 6, 10, 16, 0, 0).getTime();
+  let fakeNow = new Date("2026-07-10T16:00:00+08:00").getTime();
   const engine = new ChatEngine({
     staticConfig: makeStaticConfig(),
     getRuntimeConfig: () => runtimeCfg,
@@ -666,7 +667,7 @@ test("Real presence_state, Watchdog overdue detection, late-night soft hint (no 
     assert.equal(statusData.wakeStatus.nextWakeAt, fakeNow + 60 * 60_000);
 
     // 4. User asks "在干嘛" at 21:15 -> Depth-2 faithfully reads real presence_state from wakeLoop
-    fakeNow = new Date(2026, 6, 10, 21, 15, 0).getTime();
+    fakeNow = new Date("2026-07-10T21:15:00+08:00").getTime();
     await engine.handleInbound({
       eventId: "ev_presence_1",
       channel: "webchat",
@@ -683,7 +684,7 @@ test("Real presence_state, Watchdog overdue detection, late-night soft hint (no 
     // 5. Dynamic goodnight sleep lock: user says "好困，晚安先睡了" at 21:20 (before 23:00!)
     assert.equal(detectSleepSignal("好困，晚安先睡了"), true);
     assert.equal(detectSleepSignal("昨晚没睡好"), false);
-    fakeNow = new Date(2026, 6, 10, 21, 20, 0).getTime();
+    fakeNow = new Date("2026-07-10T21:20:00+08:00").getTime();
     await engine.handleInbound({
       eventId: "ev_sleep_1",
       channel: "webchat",
@@ -694,19 +695,19 @@ test("Real presence_state, Watchdog overdue detection, late-night soft hint (no 
     });
     const wakeStateLocked = store.getWakeState("user1");
     assert.ok(wakeStateLocked && wakeStateLocked.sleep_lock_until > fakeNow);
-    const lockDate = new Date(wakeStateLocked.sleep_lock_until);
-    assert.equal(lockDate.getDate(), 11);
-    assert.equal(lockDate.getHours(), 8);
-    assert.equal(lockDate.getMinutes(), 30);
+    const lockParts = getBeijingDateParts(wakeStateLocked.sleep_lock_until);
+    assert.equal(lockParts?.day, 11);
+    assert.equal(lockParts?.hour, 8);
+    assert.equal(lockParts?.minute, 30);
 
     // Background proactive wake at 22:15 MUST be silenced by dynamic sleep lock (no LLM call)
     const callsBeforeLock = wakeWorkerCalls;
-    const lockedTick = await wakeLoop.tick(new Date(2026, 6, 10, 22, 15, 0).getTime());
+    const lockedTick = await wakeLoop.tick(new Date("2026-07-10T22:15:00+08:00").getTime());
     assert.equal(lockedTick.decision, "SKIP_SLEEP_LOCK");
     assert.equal(wakeWorkerCalls, callsBeforeLock);
 
     // 6. Late-night 02:30 AM: user actively sends a message -> replies IMMEDIATELY + soft time hint WITHOUT forced [voice: 轻声]
-    const lateNightTs = new Date(2026, 6, 11, 2, 30, 0).getTime();
+    const lateNightTs = new Date("2026-07-11T02:30:00+08:00").getTime();
     fakeNow = lateNightTs;
     const lateRes = await engine.handleInbound({
       eventId: "ev_late_230am",

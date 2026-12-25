@@ -618,12 +618,12 @@ test("WakeLoopWorker enforces enabled=false kill-switch, 22:00-08:00 quiet hours
 
   try {
     // 1. Default quiet hours 00:00 ~ 08:00 (v0.3.0) & explicit cross-midnight 22:00 ~ 08:00
-    assert.equal(isQuietHours(new Date(2026, 6, 11, 0, 0, 0).getTime()), true);
-    assert.equal(isQuietHours(new Date(2026, 6, 11, 7, 59, 0).getTime()), true);
-    assert.equal(isQuietHours(new Date(2026, 6, 11, 8, 0, 0).getTime()), false);
-    assert.equal(isQuietHours(new Date(2026, 6, 10, 23, 30, 0).getTime()), false);
-    assert.equal(isQuietHours(new Date(2026, 6, 10, 22, 0, 0).getTime(), 22, 8), true);
-    assert.equal(isQuietHours(new Date(2026, 6, 10, 21, 59, 0).getTime(), 22, 8), false);
+    assert.equal(isQuietHours(new Date("2026-07-11T00:00:00+08:00").getTime()), true);
+    assert.equal(isQuietHours(new Date("2026-07-11T07:59:00+08:00").getTime()), true);
+    assert.equal(isQuietHours(new Date("2026-07-11T08:00:00+08:00").getTime()), false);
+    assert.equal(isQuietHours(new Date("2026-07-10T23:30:00+08:00").getTime()), false);
+    assert.equal(isQuietHours(new Date("2026-07-10T22:00:00+08:00").getTime(), 22, 8), true);
+    assert.equal(isQuietHours(new Date("2026-07-10T21:59:00+08:00").getTime(), 22, 8), false);
 
     // 2. Wording redline & perfunctory presence helpers
     assert.equal(containsForbiddenProactiveWording("刚被链子唤醒"), true);
@@ -637,7 +637,7 @@ test("WakeLoopWorker enforces enabled=false kill-switch, 22:00-08:00 quiet hours
     assert.equal(isForbiddenPresenceActivity("在书桌前翻《夜航船》"), false);
 
     // 3. wakeLoop.enabled === false -> SKIP_DISABLED (0 LLM calls)
-    const noon = new Date(2026, 6, 10, 12, 0, 0).getTime();
+    const noon = new Date("2026-07-10T12:00:00+08:00").getTime();
     const disabledRes = await worker.tick(noon);
     assert.equal(disabledRes.decision, "SKIP_DISABLED");
     assert.equal(llmCalls, 0);
@@ -657,7 +657,7 @@ test("WakeLoopWorker enforces enabled=false kill-switch, 22:00-08:00 quiet hours
       next_wake_minutes: 15,
       message: "外面阳光真好呀。",
     });
-    let ts = new Date(2026, 6, 10, 9, 0, 0).getTime();
+    let ts = new Date("2026-07-10T09:00:00+08:00").getTime();
     // Reset next_wake_at so 09:00 is due
     store.upsertWakeState({ user_id: "user1", next_wake_at: 0, proactive_count_today: 0, last_proactive_unread: false });
     for (let i = 0; i < 20; i += 1) {

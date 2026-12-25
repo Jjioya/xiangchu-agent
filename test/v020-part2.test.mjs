@@ -174,7 +174,7 @@ test("1. GET /api/telemetry enforces Bearer auth, returns human-readable wake/pr
   const tokenFile = path.join(tmpDir, "webchat.token");
   const store = new SessionStore(":memory:");
   // 固定白天 14:30，方便校验拦截原因与倒计时
-  const fixedNow = new Date(2026, 11, 17, 14, 30, 0).getTime();
+  const fixedNow = new Date("2026-12-17T14:30:00+08:00").getTime();
   const runtimeCfg = makeRuntimeConfig();
 
   // 写入此刻状态、唤醒状态、1 条活跃惦记 + 1 条已归档惦记 + 1 本电子书

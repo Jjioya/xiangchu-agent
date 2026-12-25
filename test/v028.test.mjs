@@ -129,7 +129,7 @@ test("1. v0.2.8 recentEvents (cap 20) & recentErrors (cap 10) rolling persistenc
   const tokenFile = path.join(tmpDir, "webchat.token");
   const store = new SessionStore(dbPath);
   const runtimeCfg = makeRuntimeConfig();
-  const baseNow = new Date(2026, 11, 17, 15, 0, 0).getTime();
+  const baseNow = new Date("2026-12-17T15:00:00+08:00").getTime();
 
   const llmRouter = new LlmRouter(() => runtimeCfg, {
     mockResponder: async () => ({
@@ -245,7 +245,7 @@ test("1. v0.2.8 recentEvents (cap 20) & recentErrors (cap 10) rolling persistenc
 });
 
 test("2. v0.2.8 self wake due right after chatting NEVER falls into cooldown_skip, includes self reminder in prompt, and traces scheduled+triggered in recentEvents", async () => {
-  const baseNow = new Date(2026, 11, 17, 16, 15, 0).getTime();
+  const baseNow = new Date("2026-12-17T16:15:00+08:00").getTime();
   const store = new SessionStore(":memory:");
   const runtimeCfg = makeRuntimeConfig({
     wakeLoop: {
@@ -352,7 +352,7 @@ test("3. v0.2.8 single source of truth: wake-ledger.json, getWakeStatus(), my_wa
   const ledgerPath = path.join(tmpDir, "wake-ledger.json");
   const store = new SessionStore(dbPath);
   const runtimeCfg = makeRuntimeConfig();
-  const t1607 = new Date(2026, 11, 17, 16, 7, 18).getTime();
+  const t1607 = new Date("2026-12-17T16:07:18+08:00").getTime();
 
   const llmRouter = new LlmRouter(() => runtimeCfg, {
     mockResponder: async () => ({
@@ -496,7 +496,7 @@ test("4. v0.2.8 structured sanitized journald logs across wake-loop, my_wake_sch
 
   const store = new SessionStore(":memory:");
   const runtimeCfg = makeRuntimeConfig({ butler: { enabled: true, timeoutMs: 3000 } });
-  const baseNow = new Date(2026, 11, 17, 14, 0, 0).getTime();
+  const baseNow = new Date("2026-12-17T14:00:00+08:00").getTime();
 
   const failingWorkerRouter = new LlmRouter(() => runtimeCfg, {
     mockResponder: async () => {

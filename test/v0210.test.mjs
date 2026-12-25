@@ -108,7 +108,7 @@ test("1. v0.2.10 two-round tool loop: second-round DSML/XML tool call after firs
 
   const store = new SessionStore(":memory:");
   const runtimeCfg = makeRuntimeConfig();
-  const baseNow = new Date(2026, 11, 17, 17, 40, 0).getTime();
+  const baseNow = new Date("2026-12-17T17:40:00+08:00").getTime();
 
   const wakeLoop = new WakeLoopWorker({
     store,
@@ -196,7 +196,7 @@ test("1. v0.2.10 two-round tool loop: second-round DSML/XML tool call after firs
 test("2. v0.2.10 unresolved tool markup beyond 2-round cap triggers degraded fallback AND logs sanitized console.error + records UNRESOLVED_TOOL_MARKUP in recentErrors", async () => {
   const store = new SessionStore(":memory:");
   const runtimeCfg = makeRuntimeConfig();
-  const baseNow = new Date(2026, 11, 17, 17, 43, 0).getTime();
+  const baseNow = new Date("2026-12-17T17:43:00+08:00").getTime();
 
   /** @type {string[]} */
   const errorLogs = [];
@@ -314,7 +314,7 @@ test("3. v0.2.10 drawer UI shows lastWakeSource beside outcome, /api/telemetry e
   const tokenFile = path.join(tmpDir, "webchat.token");
   const store = new SessionStore(":memory:");
   const runtimeCfg = makeRuntimeConfig();
-  const baseNow = new Date(2026, 11, 17, 17, 45, 0).getTime();
+  const baseNow = new Date("2026-12-17T17:45:00+08:00").getTime();
   const worker = new WakeLoopWorker({
     store,
     llmRouter: new LlmRouter(() => runtimeCfg, {

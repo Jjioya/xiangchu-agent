@@ -122,11 +122,11 @@ test("1. cooldown branch never shortens a future 90m auto wake plan (only defers
   const store = new SessionStore(dbPath);
   try {
     // Reproduce 2026-12-20 21:39:27 scenario (quietStartHour=23 so 21:xx is awake)
-    const tLastMsg = new Date(2026, 11, 20, 21, 13, 47).getTime();
-    const tWake = new Date(2026, 11, 20, 21, 39, 27).getTime();
+    const tLastMsg = new Date("2026-12-20T21:13:47+08:00").getTime();
+    const tWake = new Date("2026-12-20T21:39:27+08:00").getTime();
     const tNext90m = tWake + 90 * MINUTE_MS; // 23:09:27
-    const tCooldownTick = new Date(2026, 11, 20, 21, 40, 27).getTime();
-    const tFourMinLater = new Date(2026, 11, 20, 21, 43, 27).getTime();
+    const tCooldownTick = new Date("2026-12-20T21:40:27+08:00").getTime();
+    const tFourMinLater = new Date("2026-12-20T21:43:27+08:00").getTime();
 
     // Seed initial state: last_msg_at = 21:13:47, previous cooldown was 25m -> 21:38:47 (already elapsed at 21:39:27)
     store.upsertWakeState({
@@ -214,7 +214,7 @@ test("2. recentEvents & wake-loop/tick log record lightCueKind (blank/memory/boo
   try {
     // Check v0.3.0 neutral 3-option closing without bias/priority labels
     const promptMsgs = buildWakePromptContext({
-      now: new Date(2026, 11, 20, 15, 0, 0).getTime(),
+      now: new Date("2026-12-20T15:00:00+08:00").getTime(),
       wakeSource: "auto",
     });
     const userPrompt = String(promptMsgs[1]?.content || "");
@@ -227,7 +227,7 @@ test("2. recentEvents & wake-loop/tick log record lightCueKind (blank/memory/boo
     assert.equal(bookLib.ingestUpload(Buffer.from(bookText, "utf8"), "散文集.txt").ok, true);
 
     const logger = makeCapturingLogger();
-    const t0 = new Date(2026, 11, 20, 14, 0, 0).getTime();
+    const t0 = new Date("2026-12-20T14:00:00+08:00").getTime();
     let callIdx = 0;
 
     const worker = new WakeLoopWorker({

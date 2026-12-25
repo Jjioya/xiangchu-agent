@@ -16,6 +16,7 @@ import {
   formatStructuredLog,
 } from "../core/log-sanitizer.mjs";
 import {
+  DEFAULT_APP_TIMEZONE,
   formatWakeContextClockHint,
   formatClockHHMMSS,
   formatLocalDateTimeSec,
@@ -23,6 +24,8 @@ import {
   formatBeijingShortDateClock,
   formatBeijingDateTimeText,
   getBeijingDateParts,
+  getDatePartsInTimeZone,
+  computeNextWallClockInTimeZone,
 } from "../core/clock.mjs";
 
 const MINUTE_MS = 60 * 1000;
@@ -37,6 +40,7 @@ export const DEFAULT_WAKE_MIN_INTERVAL_MINUTES = 15;
 export const DEFAULT_WAKE_MAX_INTERVAL_MINUTES = 240;
 export const DEFAULT_QUIET_START_HOUR = 0;
 export const DEFAULT_QUIET_END_HOUR = 8;
+export const DEFAULT_WAKE_TIMEZONE = DEFAULT_APP_TIMEZONE;
 export const DEFAULT_ACTIVE_CHAT_SKIP_MINUTES = 10;
 export const DEFAULT_COLLISION_RESCHEDULE_MIN_MINUTES = 45;
 export const DEFAULT_COLLISION_RESCHEDULE_MAX_MINUTES = 75;
@@ -1004,16 +1008,15 @@ export async function deliverProactiveToChannels(opts) {
 }
 
 /**
- * 格式化时间戳为本地 HH:mm（供简洁展示）
+ * 格式化时间戳为目标时区 HH:mm（默认 Asia/Shanghai，供简洁展示）
  * @param {number | undefined | null} ts
+ * @param {string} [timeZone]
  * @returns {string}
  */
-export function formatWakeClock(ts) {
-  const num = Number(ts || 0);
-  if (!Number.isFinite(num) || num <= 0) return "";
-  const d = new Date(num);
-  if (Number.isNaN(d.getTime())) return "";
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+export function formatWakeClock(ts, timeZone = DEFAULT_WAKE_TIMEZONE) {
+  const p = getDatePartsInTimeZone(ts, timeZone);
+  if (!p) return "";
+  return `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
 }
 
 /** 主动消息严禁提及“链子/定时/唤醒”或预告下次什么时候醒的红线正则 */
@@ -1049,18 +1052,22 @@ const SLEEP_SIGNAL_REPORTED_RE =
   /(?:(?:朋友|同事|别人|人家|他|她|妈|爸|老师|老板|室友|同学|对象|老公|老婆|闺蜜|哥们|群里|有人|对方).{0,10}(?:跟|对|向|和|说|发|讲|喊|叫|回).{0,10}(?:晚安|困|睡|good\s*night)|(?:听说|据说|看到|转发|引用).{0,12}(?:晚安|困|睡)|(?:说|发|讲|喊|回)了?一句?[“"「『]?.*(?:晚安|好困|睡了))/i;
 
 /**
- * 判断时间戳是否处于晚间动态睡眠锁生效时段（默认 20:00 ~ 次日 04:00）
+ * 判断时间戳是否处于晚间动态睡眠锁生效时段（默认 20:00 ~ 次日 04:00，按明确时区判定，默认 Asia/Shanghai）
  * @param {number} nowMs
  * @param {number} [eveningStartHour]
  * @param {number} [morningEndHour]
+ * @param {string} [timeZone]
  * @returns {boolean}
  */
 export function isSleepLockTimeWindow(
   nowMs,
   eveningStartHour = 20,
-  morningEndHour = 4
+  morningEndHour = 4,
+  timeZone = DEFAULT_WAKE_TIMEZONE
 ) {
-  const hour = new Date(nowMs).getHours();
+  const p = getDatePartsInTimeZone(nowMs, timeZone);
+  if (!p) return false;
+  const hour = p.hour;
   if (eveningStartHour > morningEndHour) {
     return hour >= eveningStartHour || hour < morningEndHour;
   }
@@ -1073,7 +1080,7 @@ export function isSleepLockTimeWindow(
  * - 按分句判定，过滤转述句（如“朋友跟我说晚安了”）与否定表达（如“我没睡着/还不困”），
  *   同时确保“我没睡着，晚安”这类前后分句混合表达能正确识别后半句的明确晚安信号。
  * @param {string} text
- * @param {{ nowMs?: number, eveningStartHour?: number, morningEndHour?: number }} [opts]
+ * @param {{ nowMs?: number, eveningStartHour?: number, morningEndHour?: number, timeZone?: string }} [opts]
  * @returns {boolean}
  */
 export function detectSleepSignal(text, opts = {}) {
@@ -1083,7 +1090,7 @@ export function detectSleepSignal(text, opts = {}) {
   if (typeof opts.nowMs === "number" && Number.isFinite(opts.nowMs)) {
     const startH = opts.eveningStartHour ?? 20;
     const endH = opts.morningEndHour ?? 4;
-    if (!isSleepLockTimeWindow(opts.nowMs, startH, endH)) {
+    if (!isSleepLockTimeWindow(opts.nowMs, startH, endH, opts.timeZone)) {
       return false;
     }
   }
@@ -1105,24 +1112,21 @@ export function detectSleepSignal(text, opts = {}) {
 }
 
 /**
- * 计算动态睡眠锁解除时间（下一个早晨的 quietEndHour:quietWakeMinute，默认 08:30）
+ * 计算动态睡眠锁解除时间（下一个早晨的 quietEndHour:quietWakeMinute，按明确时区判定，默认 Asia/Shanghai）
  * 例如：21:30 说晚安 -> 次日 08:30；02:00 说困了 -> 当天 08:30。
  * @param {number} nowMs
  * @param {number} [quietEndHour]
  * @param {number} [quietWakeMinute]
+ * @param {string} [timeZone]
  * @returns {number}
  */
 export function computeSleepLockUntil(
   nowMs,
   quietEndHour = 8,
-  quietWakeMinute = 0
+  quietWakeMinute = 0,
+  timeZone = DEFAULT_WAKE_TIMEZONE
 ) {
-  const target = new Date(nowMs);
-  target.setHours(quietEndHour, quietWakeMinute, 0, 0);
-  if (target.getTime() <= nowMs) {
-    target.setDate(target.getDate() + 1);
-  }
-  return target.getTime();
+  return computeNextWallClockInTimeZone(nowMs, quietEndHour, quietWakeMinute, timeZone);
 }
 
 /**
@@ -1143,34 +1147,38 @@ export function clampWakeMinutes(
 }
 
 /**
- * 格式化本地日期键 YYYY-MM-DD（用于每日主动上限跨天自动重置）
+ * 格式化目标时区日期键 YYYY-MM-DD（默认 Asia/Shanghai，用于每日主动上限跨天自动重置）
  * @param {number} nowMs
+ * @param {string} [timeZone]
  * @returns {string}
  */
-export function formatLocalDateKey(nowMs) {
-  const d = new Date(nowMs);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+export function formatLocalDateKey(nowMs, timeZone = DEFAULT_WAKE_TIMEZONE) {
+  const p = getDatePartsInTimeZone(nowMs, timeZone);
+  if (!p) return "";
+  const m = String(p.month).padStart(2, "0");
+  const day = String(p.day).padStart(2, "0");
+  return `${p.year}-${m}-${day}`;
 }
 
 /**
- * 判断当前是否处于夜间静默期（默认 00:00 ~ 08:00；同时正确处理同日区间如 0..8 与跨午夜区间如 23..8 / 22..8）
+ * 判断当前是否处于夜间静默期（默认 00:00 ~ 08:00，按明确时区判定，默认 Asia/Shanghai；同时正确处理同日区间如 0..8 与跨午夜区间如 23..8 / 22..8）
  * @param {number} nowMs
  * @param {number} [quietStartHour]
  * @param {number} [quietEndHour]
  * @param {number} [quietWakeMinute]
+ * @param {string} [timeZone]
  * @returns {boolean}
  */
 export function isQuietHours(
   nowMs,
   quietStartHour = DEFAULT_QUIET_START_HOUR,
   quietEndHour = DEFAULT_QUIET_END_HOUR,
-  quietWakeMinute = 0
+  quietWakeMinute = 0,
+  timeZone = DEFAULT_WAKE_TIMEZONE
 ) {
-  const d = new Date(nowMs);
-  const nowMin = d.getHours() * 60 + d.getMinutes();
+  const p = getDatePartsInTimeZone(nowMs, timeZone);
+  if (!p) return false;
+  const nowMin = p.hour * 60 + p.minute;
   const startH = Math.max(0, Math.min(23, Math.trunc(Number(quietStartHour) || 0)));
   const endH = Math.max(0, Math.min(23, Math.trunc(Number(quietEndHour) || 0)));
   const endM = Math.max(0, Math.min(59, Math.trunc(Number(quietWakeMinute) || 0)));
@@ -1184,25 +1192,22 @@ export function isQuietHours(
 }
 
 /**
- * 计算夜间静默期推迟后的下一个早晨唤醒时间戳（默认 08:00；同时兼容 0..8 同日区间与 23..8 跨午夜区间）
+ * 计算夜间静默期推迟后的下一个早晨唤醒时间戳（默认 08:00，按明确时区判定，默认 Asia/Shanghai；同时兼容 0..8 同日区间与 23..8 跨午夜区间）
  * @param {number} nowMs
  * @param {number} [_quietStartHour]
  * @param {number} [quietEndHour]
  * @param {number} [quietWakeMinute]
+ * @param {string} [timeZone]
  * @returns {number}
  */
 export function computeNextMorningWakeAt(
   nowMs,
   _quietStartHour = DEFAULT_QUIET_START_HOUR,
   quietEndHour = DEFAULT_QUIET_END_HOUR,
-  quietWakeMinute = 0
+  quietWakeMinute = 0,
+  timeZone = DEFAULT_WAKE_TIMEZONE
 ) {
-  const target = new Date(nowMs);
-  target.setHours(quietEndHour, quietWakeMinute, 0, 0);
-  if (target.getTime() <= nowMs) {
-    target.setDate(target.getDate() + 1);
-  }
-  return target.getTime();
+  return computeNextWallClockInTimeZone(nowMs, quietEndHour, quietWakeMinute, timeZone);
 }
 
 /**
@@ -1771,6 +1776,7 @@ export function buildWakePromptContext(params) {
  *   quietStartHour?: number,
  *   quietEndHour?: number,
  *   quietWakeMinute?: number,
+ *   timeZone?: string,
  *   sleepLockUntil?: number,
  *   lastWakeAt?: number,
  *   lastHeartbeatAt?: number,
@@ -1798,7 +1804,8 @@ export function evaluateWakeWatchdog(params) {
     now,
     params.quietStartHour ?? DEFAULT_QUIET_START_HOUR,
     params.quietEndHour ?? DEFAULT_QUIET_END_HOUR,
-    params.quietWakeMinute ?? 0
+    params.quietWakeMinute ?? 0,
+    params.timeZone ?? DEFAULT_WAKE_TIMEZONE
   );
   const sleepLocked = Number(params.sleepLockUntil || 0) > now;
 
@@ -2510,7 +2517,8 @@ export class WakeLoopWorker {
    */
   _loadState(now, userId) {
     const targetUserId = this.resolveSessionUserId(userId);
-    const today = formatLocalDateKey(now);
+    const wakeTimeZone = this.getRuntimeConfig().wakeLoop?.timezone || DEFAULT_WAKE_TIMEZONE;
+    const today = formatLocalDateKey(now, wakeTimeZone);
     const existing = this.store.getWakeState(targetUserId);
     if (!existing) {
       return this.store.upsertWakeState({
@@ -2734,7 +2742,8 @@ export class WakeLoopWorker {
     const cfg = this.getRuntimeConfig().wakeLoop ?? {};
     const quietEnd = cfg.quietEndHour ?? 8;
     const quietWakeMinute = cfg.quietWakeMinute ?? 0;
-    const lockUntil = computeSleepLockUntil(now, quietEnd, quietWakeMinute);
+    const wakeTimeZone = cfg.timezone || DEFAULT_WAKE_TIMEZONE;
+    const lockUntil = computeSleepLockUntil(now, quietEnd, quietWakeMinute, wakeTimeZone);
     const current = this._loadState(now, targetUserId);
     const ledger = this._getLedgerEntry(targetUserId);
     const hasCustomWake = Boolean(ledger.customWake && ledger.customWake.scheduledAt > 0);
@@ -2776,6 +2785,7 @@ export class WakeLoopWorker {
       quietStartHour: cfg.quietStartHour ?? DEFAULT_QUIET_START_HOUR,
       quietEndHour: cfg.quietEndHour ?? DEFAULT_QUIET_END_HOUR,
       quietWakeMinute: cfg.quietWakeMinute ?? 0,
+      timeZone: cfg.timezone || DEFAULT_WAKE_TIMEZONE,
       sleepLockUntil: state?.sleep_lock_until || 0,
       lastWakeAt: state?.last_wake_at || 0,
       lastHeartbeatAt,
@@ -3033,6 +3043,7 @@ export class WakeLoopWorker {
     const quietStart = cfg.quietStartHour ?? DEFAULT_QUIET_START_HOUR;
     const quietEnd = cfg.quietEndHour ?? DEFAULT_QUIET_END_HOUR;
     const quietWakeMinute = cfg.quietWakeMinute ?? 0;
+    const wakeTimeZone = cfg.timezone || DEFAULT_WAKE_TIMEZONE;
     const quietRespectsSelf = cfg.quietHoursRespectSelfSchedule !== false;
 
     const action = String(args?.action || "status").trim().toLowerCase();
@@ -3042,10 +3053,10 @@ export class WakeLoopWorker {
     const cooldownMin = this._getEffectiveCooldownMinutes(cfg, ledger, targetUserId, false);
     const previousCustomWake = ledger.customWake ? { ...ledger.customWake } : null;
     const previousScheduledAt = beforeStatus.nextWakeAt || 0;
-    const prevClock = formatWakeClock(previousScheduledAt) || "未排期";
+    const prevClock = formatWakeClock(previousScheduledAt, wakeTimeZone) || "未排期";
 
     if (action === "status") {
-      const effectiveClock = formatWakeClock(beforeStatus.nextWakeAt) || "未排期";
+      const effectiveClock = formatWakeClock(beforeStatus.nextWakeAt, wakeTimeZone) || "未排期";
       const sourceLabel = beforeStatus.nextWakeSource === "self" ? "自排" : "自动节奏";
       const recentEvents = beforeStatus.recentEvents.slice(-5);
       const recentErrors = beforeStatus.recentErrors.slice(-3);
@@ -3189,7 +3200,7 @@ export class WakeLoopWorker {
         next_wake_at: fallbackAuto,
         updated_at: now,
       });
-      const effectiveClock = formatWakeClock(fallbackAuto) || "未排期";
+      const effectiveClock = formatWakeClock(fallbackAuto, wakeTimeZone) || "未排期";
       this._logLine("info", "my_wake_schedule", {
         action: "cancel",
         ok: true,
@@ -3335,7 +3346,7 @@ export class WakeLoopWorker {
         (requestedPriority !== "important" || !replaceImportant)
     );
     if (blockedByImportantLock && previousCustomWake) {
-      const protectedClock = formatWakeClock(previousCustomWake.scheduledAt) || prevClock;
+      const protectedClock = formatWakeClock(previousCustomWake.scheduledAt, wakeTimeZone) || prevClock;
       const errMsg =
         requestedPriority !== "important"
           ? `当前已有重要排期（${protectedClock}${previousCustomWake.note ? `，「${previousCustomWake.note}」` : ""}），普通排期禁止覆盖重要排期。`
@@ -3368,8 +3379,8 @@ export class WakeLoopWorker {
     }
 
     let deferredForQuietHours = false;
-    if (quietRespectsSelf && isQuietHours(targetMs, quietStart, quietEnd, quietWakeMinute)) {
-      targetMs = computeNextMorningWakeAt(targetMs, quietStart, quietEnd, quietWakeMinute);
+    if (quietRespectsSelf && isQuietHours(targetMs, quietStart, quietEnd, quietWakeMinute, wakeTimeZone)) {
+      targetMs = computeNextMorningWakeAt(targetMs, quietStart, quietEnd, quietWakeMinute, wakeTimeZone);
       deferredForQuietHours = true;
     }
 
@@ -3390,7 +3401,7 @@ export class WakeLoopWorker {
     const replacedImportant = Boolean(
       previousCustomWake && previousCustomWake.priority === "important"
     );
-    const effectiveClock = formatWakeClock(targetMs) || new Date(targetMs).toISOString();
+    const effectiveClock = formatWakeClock(targetMs, wakeTimeZone) || new Date(targetMs).toISOString();
     const statusVerb = replacedImportant
       ? "已替换重要排期"
       : replaced
@@ -3468,12 +3479,13 @@ export class WakeLoopWorker {
     const cfg = this.getRuntimeConfig().wakeLoop ?? {};
     const quietEnd = cfg.quietEndHour ?? DEFAULT_QUIET_END_HOUR;
     const quietWakeMinute = cfg.quietWakeMinute ?? 0;
+    const wakeTimeZone = cfg.timezone || DEFAULT_WAKE_TIMEZONE;
 
     const current = this._loadState(now, targetUserId);
     let sleepLockUntil =
       current.sleep_lock_until > now ? current.sleep_lock_until : 0;
-    if (opts.userText && detectSleepSignal(opts.userText, { nowMs: now })) {
-      sleepLockUntil = computeSleepLockUntil(now, quietEnd, quietWakeMinute);
+    if (opts.userText && detectSleepSignal(opts.userText, { nowMs: now, timeZone: wakeTimeZone })) {
+      sleepLockUntil = computeSleepLockUntil(now, quietEnd, quietWakeMinute, wakeTimeZone);
     }
 
     this._syncPresence(targetUserId, "正在和对方聊天", "chat", now);
@@ -4046,6 +4058,7 @@ export class WakeLoopWorker {
     const quietStart = cfg.quietStartHour ?? DEFAULT_QUIET_START_HOUR;
     const quietEnd = cfg.quietEndHour ?? DEFAULT_QUIET_END_HOUR;
     const quietWakeMinute = cfg.quietWakeMinute ?? 0;
+    const wakeTimeZone = cfg.timezone || DEFAULT_WAKE_TIMEZONE;
     const quietRespectsSelf = cfg.quietHoursRespectSelfSchedule !== false;
     const activeChatSkipMin = resolveActiveChatSkipMinutes(cfg);
     const wakeModelProfile = resolveWakeModelProfile(cfg.modelProfile);
@@ -4244,12 +4257,13 @@ export class WakeLoopWorker {
 
       // 自排单次唤醒（source === "self"）：不受活跃对话撞车跳过和未读锁拦截；
       // 仅在 quietHoursRespectSelfSchedule !== false 时受深夜静默顺延；important 默认豁免日上限。
-      if (quietRespectsSelf && isQuietHours(now, quietStart, quietEnd, quietWakeMinute)) {
+      if (quietRespectsSelf && isQuietHours(now, quietStart, quietEnd, quietWakeMinute, wakeTimeZone)) {
         const nextMorning = computeNextMorningWakeAt(
           now,
           quietStart,
           quietEnd,
-          quietWakeMinute
+          quietWakeMinute,
+          wakeTimeZone
         );
         const reason = "处于夜间静默期，自排唤醒顺延至次日早晨";
         recordSkipOutcome({
@@ -4330,12 +4344,13 @@ export class WakeLoopWorker {
       }
 
       // 硬刹车 ①b：夜间静默期（默认 00:00–08:00，同时兼容跨午夜如 23:00–08:00）
-      if (isQuietHours(now, quietStart, quietEnd, quietWakeMinute)) {
+      if (isQuietHours(now, quietStart, quietEnd, quietWakeMinute, wakeTimeZone)) {
         const nextMorning = computeNextMorningWakeAt(
           now,
           quietStart,
           quietEnd,
-          quietWakeMinute
+          quietWakeMinute,
+          wakeTimeZone
         );
         const reason = "处于夜间静默期，推迟至次日早晨";
         recordSkipOutcome({

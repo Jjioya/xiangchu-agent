@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { stripThinking } from "../llm/stream-guard.mjs";
 import {
   formatHistoryTimeAnchor,
+  getDatePartsInTimeZone,
   MAX_DEPTH2_CLOCK_LINE_CHARS,
   shouldAttachHistoryTimeAnchor,
 } from "./clock.mjs";
@@ -74,9 +75,10 @@ export function formatCurrentDateTimeAnchor(nowMs) {
 export function buildLateNightAmbientHint(nowMs, wakeCfg) {
   const startHour = wakeCfg?.lateNightHintStartHour ?? 22;
   const startMinute = wakeCfg?.lateNightHintStartMinute ?? 30;
-  const d = new Date(nowMs);
-  const h = d.getHours();
-  const m = d.getMinutes();
+  const p = getDatePartsInTimeZone(nowMs, wakeCfg?.timezone);
+  if (!p) return "";
+  const h = p.hour;
+  const m = p.minute;
 
   const isLateEvening = h > startHour || (h === startHour && m >= startMinute);
   const isEarlyMorning = h >= 0 && h < 6;
@@ -126,11 +128,9 @@ const WAKE_OUTCOME_LABELS_ZH = {
 export function formatSelfPulseHint(pulse) {
   if (!pulse || typeof pulse !== "object") return "";
   const fmtClock = (/** @type {number | undefined} */ ts) => {
-    const n = Number(ts || 0);
-    if (!Number.isFinite(n) || n <= 0) return "";
-    const d = new Date(n);
-    if (Number.isNaN(d.getTime())) return "";
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const p = getDatePartsInTimeZone(ts, /** @type {any} */ (pulse).timeZone);
+    if (!p) return "";
+    return `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
   };
 
   /** @type {string[]} */

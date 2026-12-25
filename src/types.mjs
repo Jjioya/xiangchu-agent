@@ -263,6 +263,7 @@
  * @property {number} [quietStartHour]
  * @property {number} [quietEndHour]
  * @property {number} [quietWakeMinute]
+ * @property {string} [timezone]
  * @property {number} [lateNightHintStartHour]
  * @property {number} [lateNightHintStartMinute]
  * @property {number} [watchdogGraceMinutes]

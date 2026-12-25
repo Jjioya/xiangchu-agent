@@ -139,7 +139,7 @@ test("v0.2.30 (1): neutral silent wording without 暂不打扰 + host-manual.md 
   // WakeLoopWorker default silent reason is 安静待着（未发消息）
   const store = new SessionStore(":memory:");
   const logger = makeSilentLogger();
-  const noon = new Date(2026, 11, 20, 14, 0, 0).getTime();
+  const noon = new Date("2026-12-20T14:00:00+08:00").getTime();
   const worker = new WakeLoopWorker({
     store,
     llmRouter: /** @type {any} */ ({
@@ -268,8 +268,8 @@ test("v0.2.30 (2): auto light cues respect ~38% blank rate, enforce old-story da
   assert.equal(cueCount, 62);
 
   // 2c. v0.3.0 buildWakePromptContext renders currentPresence with Beijing time & drops forced blind-box lightCue
-  const now = new Date(2026, 11, 20, 15, 30, 0).getTime();
-  const updatedAt = new Date(2026, 11, 20, 14, 15, 20).getTime();
+  const now = new Date("2026-12-20T15:30:00+08:00").getTime();
+  const updatedAt = new Date("2026-12-20T14:15:20+08:00").getTime();
   const prompt = buildWakePromptContext({
     now,
     wakeSource: "auto",
@@ -330,7 +330,7 @@ test("v0.2.30 (3): Pathway B reads bookmark excerpt natively via book-library.mj
     assert.match(formatted, /仅作阅读背景/);
 
     // End-to-end auto wake tick attaches Pathway B cue when memoryClient is absent and random >= blankRate
-    const noon = new Date(2026, 11, 20, 15, 0, 0).getTime();
+    const noon = new Date("2026-12-20T15:00:00+08:00").getTime();
     /** @type {any[]} */
     const capturedPrompts = [];
     const worker = new WakeLoopWorker({
@@ -474,7 +474,7 @@ test("v0.2.30 (5): recentEvents and wake-loop/tick log record truncated activity
     });
 
     const ledgerPath = path.join(tmpDir, "wake-ledger.json");
-    const noon = new Date(2026, 11, 20, 16, 0, 0).getTime();
+    const noon = new Date("2026-12-20T16:00:00+08:00").getTime();
     const worker = new WakeLoopWorker({
       store,
       privateWorkspace: roWorkspace,

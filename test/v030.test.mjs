@@ -11,7 +11,7 @@ after(() => fs.rmSync(V030_TEST_TMP_DATA, { recursive: true, force: true }));
 
 import { SessionStore, SCHEMA_VERSION } from "../src/core/session-store.mjs";
 import { validateRuntimeConfig } from "../src/core/config-loader.mjs";
-import { formatDepth2ClockLine } from "../src/core/clock.mjs";
+import { formatDepth2ClockLine, getBeijingDateParts } from "../src/core/clock.mjs";
 import { formatSelfPulseHint, loadStaticPrefix } from "../src/core/prompt-slot.mjs";
 import { BookLibrary } from "../src/core/book-library.mjs";
 import { PrivateWorkspace } from "../src/core/private-workspace.mjs";
@@ -167,7 +167,7 @@ test("v0.3.0 (1): onUserMessage() never defers/rewrites autoNextWakeAt or custom
   });
 
   try {
-    const t0 = new Date(2026, 11, 21, 14, 0, 0).getTime();
+    const t0 = new Date("2026-12-21T14:00:00+08:00").getTime();
     const w1 = await worker.tick(t0);
     assert.equal(w1.decision, "SILENT");
     const plannedAutoAt = t0 + 60 * MINUTE_MS;
@@ -258,7 +258,7 @@ test("v0.3.0 (2): active-chat collision (< activeChatSkipMinutes) emits single c
   });
 
   try {
-    const t0 = new Date(2026, 11, 21, 14, 0, 0).getTime();
+    const t0 = new Date("2026-12-21T14:00:00+08:00").getTime();
     // Seed an auto wake due at 15:00
     store.upsertWakeState({
       user_id: "u-collision",
@@ -318,25 +318,25 @@ test("v0.3.0 (2): active-chat collision (< activeChatSkipMinutes) emits single c
 
 test("v0.3.0 (3): isQuietHours() handles 0..8 and 23..8 accurately; Beijing 22:00-23:50 injects neutral bedtime choice hint unless sleep-locked", async () => {
   // Same-day 00:00-08:00
-  assert.equal(isQuietHours(new Date(2026, 11, 21, 0, 0, 0).getTime(), 0, 8, 0), true);
-  assert.equal(isQuietHours(new Date(2026, 11, 21, 3, 30, 0).getTime(), 0, 8, 0), true);
-  assert.equal(isQuietHours(new Date(2026, 11, 21, 7, 59, 0).getTime(), 0, 8, 0), true);
-  assert.equal(isQuietHours(new Date(2026, 11, 21, 8, 0, 0).getTime(), 0, 8, 0), false);
-  assert.equal(isQuietHours(new Date(2026, 11, 21, 23, 30, 0).getTime(), 0, 8, 0), false);
+  assert.equal(isQuietHours(new Date("2026-12-21T00:00:00+08:00").getTime(), 0, 8, 0), true);
+  assert.equal(isQuietHours(new Date("2026-12-21T03:30:00+08:00").getTime(), 0, 8, 0), true);
+  assert.equal(isQuietHours(new Date("2026-12-21T07:59:00+08:00").getTime(), 0, 8, 0), true);
+  assert.equal(isQuietHours(new Date("2026-12-21T08:00:00+08:00").getTime(), 0, 8, 0), false);
+  assert.equal(isQuietHours(new Date("2026-12-21T23:30:00+08:00").getTime(), 0, 8, 0), false);
 
   // computeNextMorningWakeAt at 03:30 under 0..8 -> same day 08:00 (not next day!)
-  const early0330 = new Date(2026, 11, 21, 3, 30, 0).getTime();
+  const early0330 = new Date("2026-12-21T03:30:00+08:00").getTime();
   const morning0800 = computeNextMorningWakeAt(early0330, 0, 8, 0);
-  const md = new Date(morning0800);
-  assert.equal(md.getDate(), 21);
-  assert.equal(md.getHours(), 8);
-  assert.equal(md.getMinutes(), 0);
+  const mp = getBeijingDateParts(morning0800);
+  assert.equal(mp?.day, 21);
+  assert.equal(mp?.hour, 8);
+  assert.equal(mp?.minute, 0);
 
   // Cross-midnight 23:00-08:00
-  assert.equal(isQuietHours(new Date(2026, 11, 21, 22, 59, 0).getTime(), 23, 8, 0), false);
-  assert.equal(isQuietHours(new Date(2026, 11, 21, 23, 0, 0).getTime(), 23, 8, 0), true);
-  assert.equal(isQuietHours(new Date(2026, 11, 22, 2, 0, 0).getTime(), 23, 8, 0), true);
-  assert.equal(isQuietHours(new Date(2026, 11, 22, 8, 0, 0).getTime(), 23, 8, 0), false);
+  assert.equal(isQuietHours(new Date("2026-12-21T22:59:00+08:00").getTime(), 23, 8, 0), false);
+  assert.equal(isQuietHours(new Date("2026-12-21T23:00:00+08:00").getTime(), 23, 8, 0), true);
+  assert.equal(isQuietHours(new Date("2026-12-22T02:00:00+08:00").getTime(), 23, 8, 0), true);
+  assert.equal(isQuietHours(new Date("2026-12-22T08:00:00+08:00").getTime(), 23, 8, 0), false);
 
   // Beijing bedtime window 22:00 - 23:50 (UTC+8 explicit ISO timestamps)
   const bj2159 = Date.parse("2026-12-21T21:59:00+08:00");
@@ -983,7 +983,7 @@ test("v0.3.1 (7): background wake preserves nested tool_calls through real norma
   });
   privateWorkspace.ensureStructure();
   const wrote = privateWorkspace.appendWhitelistEntry("notebook", "窗台上的绿萝又抽了一片新叶。", {
-    now: new Date(2026, 11, 21, 10, 0, 0).getTime(),
+    now: new Date("2026-12-21T10:00:00+08:00").getTime(),
   });
   assert.equal(wrote.ok, true);
   assert.ok(wrote.filePath);

@@ -11,6 +11,7 @@ import {
   startWakeLoopScheduler,
 } from "../src/worker/wake-loop.mjs";
 import { formatDepth2Content } from "../src/core/prompt-slot.mjs";
+import { getBeijingDateParts } from "../src/core/clock.mjs";
 
 const RUNTIME_CFG = {
   models: {
@@ -99,17 +100,17 @@ test("WakeLoopWorker enforces four hard brakes, wake clamping, and user message 
     assert.equal(clampWakeMinutes(500, 15, 180), 180);
 
     // Brake 1: Quiet hours (23:30) defers to next day 08:30 without calling LLM
-    const night = new Date(2026, 5, 10, 23, 30, 0).getTime();
+    const night = new Date("2026-06-10T23:30:00+08:00").getTime();
     const quietRes = await worker.tick(night);
     assert.equal(quietRes.decision, "SKIP_QUIET_HOURS");
     assert.equal(llmCalls, 0);
-    const wakeDate = new Date(quietRes.nextWakeAt);
-    assert.equal(wakeDate.getDate(), 11);
-    assert.equal(wakeDate.getHours(), 8);
-    assert.equal(wakeDate.getMinutes(), 30);
+    const wakeParts = getBeijingDateParts(quietRes.nextWakeAt);
+    assert.equal(wakeParts?.day, 11);
+    assert.equal(wakeParts?.hour, 8);
+    assert.equal(wakeParts?.minute, 30);
 
     // Brake 2 (v0.3.0): Active chat collision (< activeChatSkipMinutes=10) skips silently and advances next beat
-    const day1000 = new Date(2026, 5, 11, 10, 0, 0).getTime();
+    const day1000 = new Date("2026-06-11T10:00:00+08:00").getTime();
     worker.onUserMessage("user1", day1000);
     const stateAfterUser = store.getWakeState("user1");
     assert.equal(stateAfterUser?.activity, "正在和对方聊天");
@@ -156,7 +157,7 @@ test("WakeLoopWorker enforces four hard brakes, wake clamping, and user message 
     assert.equal(spoken.length, 3);
 
     // Next day auto-resets daily cap
-    const nextDay1000 = new Date(2026, 5, 12, 10, 0, 0).getTime();
+    const nextDay1000 = new Date("2026-06-12T10:00:00+08:00").getTime();
     const nextDaySpeak = await worker.tick(nextDay1000);
     assert.equal(nextDaySpeak.decision, "SPEAK");
     assert.equal(store.getWakeState("user1")?.proactive_count_today, 1);
@@ -191,7 +192,7 @@ test("WakeLoopWorker isolates LEAVE_NOTE / SILENT from sessions and expires frag
   });
 
   try {
-    const t0 = new Date(2026, 5, 15, 14, 0, 0).getTime();
+    const t0 = new Date("2026-06-15T14:00:00+08:00").getTime();
     const noteRes = await worker.tick(t0);
     assert.equal(noteRes.decision, "LEAVE_NOTE");
     assert.equal(noteRes.output, "[SILENT]");
@@ -220,7 +221,7 @@ test("WakeLoopWorker isolates LEAVE_NOTE / SILENT from sessions and expires frag
 
 test("WakeLoopWorker guards quota & unread lock when onProactiveSpeak is missing or fails, reads config limits, and keeps userId consistent", async () => {
   const store = new SessionStore(":memory:");
-  const now = new Date(2026, 5, 16, 11, 0, 0).getTime();
+  const now = new Date("2026-06-16T11:00:00+08:00").getTime();
 
   // Seed 3 open loops and 3 fragments to verify config-driven limits (maxOpenLoops=1, maxInjectedFragments=1)
   store.addOpenLoop("约定一", now - 3000, 14);

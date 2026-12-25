@@ -116,7 +116,7 @@ test("1. v0.2.22 action='SPOKEN' (with trim + case) enters send path and records
   });
 
   try {
-    const now = new Date(2026, 11, 19, 14, 0, 0).getTime();
+    const now = new Date("2026-12-19T14:00:00+08:00").getTime();
     const res = await worker.tick(now);
     assert.equal(res.decision, "SPEAK");
     assert.equal(delivered.length, 1);
@@ -168,7 +168,7 @@ test("2. v0.2.22 blocked/failed SPEAK and JSON parse error emit distinct outcome
     mockResponder: async () => ({ content: mockReply }),
   });
 
-  const baseNow = new Date(2026, 11, 19, 10, 0, 0).getTime();
+  const baseNow = new Date("2026-12-19T10:00:00+08:00").getTime();
 
   try {
     // 2a. Forbidden proactive wording redline -> blocked_wording (no message body in logs!)
@@ -304,7 +304,7 @@ test("2. v0.2.22 blocked/failed SPEAK and JSON parse error emit distinct outcome
 });
 
 test("3. v0.2.22/v0.2.29 auto wake system prompt is neutral/equal with all 3 actions, and aligns host-manual.md", () => {
-  const now = new Date(2026, 11, 19, 15, 0, 0).getTime();
+  const now = new Date("2026-12-19T15:00:00+08:00").getTime();
   const msgs = buildWakePromptContext({
     now,
     wakeSource: "auto",
@@ -370,7 +370,7 @@ test("4. v0.2.22/v0.2.29 wakeLoop.temperature defaults to 0.7, validates 0~1.5, 
   });
 
   try {
-    const t0 = new Date(2026, 11, 19, 13, 0, 0).getTime();
+    const t0 = new Date("2026-12-19T13:00:00+08:00").getTime();
     await worker.tick(t0);
     // Hot-reload temperature to 0.45
     liveCfg = makeRuntimeConfig({ temperature: 0.45 });

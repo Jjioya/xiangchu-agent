@@ -951,7 +951,7 @@ test("10. Part 2 telemetry: WakeLoopWorker records last_action/last_reason and C
   });
 
   try {
-    const noon = new Date(2026, 11, 17, 14, 0, 0).getTime();
+    const noon = new Date("2026-12-17T14:00:00+08:00").getTime();
     const tickRes = await wakeLoop.tick(noon);
     assert.equal(tickRes.decision, "SILENT");
 

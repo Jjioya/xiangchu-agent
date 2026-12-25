@@ -20,6 +20,7 @@ import {
   MY_WAKE_SCHEDULE_TOOL_DEFINITION,
 } from "../src/worker/wake-loop.mjs";
 import { formatSelfPulseHint } from "../src/core/prompt-slot.mjs";
+import { getBeijingDateParts } from "../src/core/clock.mjs";
 import {
   createRuntimeConfigManager,
   validateRuntimeConfig,
@@ -114,7 +115,7 @@ test("1. v0.2.5 single-slot self wake: hard cap 1 (overwrite/replace), status/se
     mockResponder: async () => ({ content: '{"action":"SILENT"}', usage: null }),
   });
 
-  const baseNow = new Date(2026, 5, 10, 14, 0, 0).getTime();
+  const baseNow = new Date("2026-06-10T14:00:00+08:00").getTime();
 
   try {
     const worker = new WakeLoopWorker({
@@ -187,17 +188,17 @@ test("1. v0.2.5 single-slot self wake: hard cap 1 (overwrite/replace), status/se
     assert.equal(statusAfterReload.nextWakeAt, baseNow + 90 * 60_000);
 
     // Quiet hours guard: default quietHoursRespectSelfSchedule=true defers 23:00 to next morning 08:00
-    const nightAtIso = new Date(2026, 5, 10, 23, 0, 0).toISOString();
+    const nightAtIso = "2026-06-10T23:00:00+08:00";
     const quietSet = workerReloaded.handleSelfSchedule(
       { action: "set", atIso: nightAtIso, note: "深夜测试" },
       { now: baseNow }
     );
     assert.equal(quietSet.ok, true);
     assert.equal(quietSet.deferredForQuietHours, true);
-    const deferredDate = new Date(quietSet.effectiveScheduledAt);
-    assert.equal(deferredDate.getDate(), 11);
-    assert.equal(deferredDate.getHours(), 8);
-    assert.equal(deferredDate.getMinutes(), 0);
+    const deferredParts = getBeijingDateParts(quietSet.effectiveScheduledAt);
+    assert.equal(deferredParts?.day, 11);
+    assert.equal(deferredParts?.hour, 8);
+    assert.equal(deferredParts?.minute, 0);
     assert.match(String(quietSet.summary), /顺延/);
 
     // quietHoursRespectSelfSchedule=false allows explicit late-night self wake
@@ -210,7 +211,7 @@ test("1. v0.2.5 single-slot self wake: hard cap 1 (overwrite/replace), status/se
     );
     assert.equal(nightAllowed.ok, true);
     assert.equal(nightAllowed.deferredForQuietHours, false);
-    assert.equal(new Date(nightAllowed.effectiveScheduledAt).getHours(), 23);
+    assert.equal(getBeijingDateParts(nightAllowed.effectiveScheduledAt)?.hour, 23);
 
     // Cancel clears slot back to 0/1 and restores auto schedule
     const cancelled = workerReloaded.handleSelfSchedule(
@@ -264,7 +265,7 @@ test("2. v0.2.5 user message preserves active customWake, self wake bypasses coo
   });
 
   try {
-    const t1400 = new Date(2026, 5, 10, 14, 0, 0).getTime();
+    const t1400 = new Date("2026-06-10T14:00:00+08:00").getTime();
 
     // She schedules a self wake for 14:20 (20 min from now) with a note
     const scheduled = worker.handleSelfSchedule(
@@ -331,7 +332,7 @@ test("2. v0.2.5 user message preserves active customWake, self wake bypasses coo
       assert.equal(badCheck.ok, false);
 
       runtimeCfg = manager.get();
-      const t1600 = new Date(2026, 5, 10, 16, 0, 0).getTime();
+      const t1600 = new Date("2026-06-10T16:00:00+08:00").getTime();
       worker.onUserMessage("user1", t1600, { userText: "回来了" });
       // At +5m (due since previous nextWakeAt was 15:20) -> skipped by activeChatSkipMinutes=10 (chat_collision_skip)
       const skip5 = await worker.tick(t1600 + 5 * 60_000);
@@ -352,7 +353,7 @@ test("2. v0.2.5 user message preserves active customWake, self wake bypasses coo
 test("3. v0.2.5 Depth-2 concise selfPulse injection, readonly memory status treated as healthy online, and main chat my_wake_schedule tool call", async () => {
   const store = new SessionStore(":memory:");
   const runtimeCfg = makeRuntimeConfig();
-  const tNow = new Date(2026, 5, 10, 15, 0, 0).getTime();
+  const tNow = new Date("2026-06-10T15:00:00+08:00").getTime();
 
   /** @type {any[]} */
   const capturedChatCalls = [];
@@ -511,7 +512,7 @@ test("4. v0.2.5 /api/telemetry, drawer UI wake ledger fields (zero CDN, cooldown
   const tokenFile = path.join(tmpDir, "webchat.token");
   const store = new SessionStore(":memory:");
   const runtimeCfg = makeRuntimeConfig();
-  const tNow = new Date(2026, 5, 10, 15, 0, 0).getTime();
+  const tNow = new Date("2026-06-10T15:00:00+08:00").getTime();
 
   const llmRouter = new LlmRouter(() => runtimeCfg, {
     mockResponder: async () => ({ content: '{"action":"SILENT"}', usage: null }),

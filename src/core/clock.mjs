@@ -32,6 +32,25 @@ const WAKE_OUTCOME_SHORT_ZH = Object.freeze({
 
 const BEIJING_OFFSET_MS = 8 * HOUR_MS;
 
+/** 宿主默认业务时区（用于静默期、睡眠锁、自然日计数等无歧义判定） */
+export const DEFAULT_APP_TIMEZONE = "Asia/Shanghai";
+
+/**
+ * 判断时区标识是否等价于固定 UTC+8（北京时间，无夏令时）
+ * @param {string} tz
+ * @returns {boolean}
+ */
+function isFixedUtcPlus8TimeZone(tz) {
+  return (
+    tz === "Asia/Shanghai" ||
+    tz === "Asia/Chongqing" ||
+    tz === "Asia/Harbin" ||
+    tz === "Asia/Urumqi" ||
+    tz === "UTC+8" ||
+    tz === "+08:00"
+  );
+}
+
 /**
  * 获取指定时间戳在北京时间（UTC+8）下的年月日、星期与时分
  * @param {number | null | undefined} ts
@@ -50,6 +69,110 @@ export function getBeijingDateParts(ts) {
     hour: d.getUTCHours(),
     minute: d.getUTCMinutes(),
   };
+}
+
+/**
+ * 获取指定时间戳在目标 IANA 时区（默认 Asia/Shanghai）下的年月日、星期与时分
+ * @param {number | null | undefined} ts
+ * @param {string} [timeZone]
+ * @returns {{ year: number, month: number, day: number, weekday: string, hour: number, minute: number } | null}
+ */
+export function getDatePartsInTimeZone(ts, timeZone = DEFAULT_APP_TIMEZONE) {
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const tz = String(timeZone || "").trim() || DEFAULT_APP_TIMEZONE;
+  if (isFixedUtcPlus8TimeZone(tz)) {
+    return getBeijingDateParts(n);
+  }
+  try {
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+    const parts = fmt.formatToParts(new Date(n));
+    /** @type {Record<string, string>} */
+    const map = {};
+    for (const part of parts) {
+      map[part.type] = part.value;
+    }
+    const year = Number(map.year);
+    const month = Number(map.month);
+    const day = Number(map.day);
+    const rawHour = Number(map.hour);
+    const hour = rawHour === 24 ? 0 : rawHour;
+    const minute = Number(map.minute);
+    const weekdayIndexMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+    const weekdayIdx =
+      weekdayIndexMap[/** @type {keyof typeof weekdayIndexMap} */ (map.weekday)] ?? 0;
+    if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+      return getBeijingDateParts(n);
+    }
+    return {
+      year,
+      month,
+      day,
+      weekday: SHORT_WEEKDAYS_ZH[weekdayIdx] || "",
+      hour: Number.isFinite(hour) ? hour : 0,
+      minute: Number.isFinite(minute) ? minute : 0,
+    };
+  } catch {
+    return getBeijingDateParts(n);
+  }
+}
+
+/**
+ * 计算目标时区（默认 Asia/Shanghai）下严格晚于 nowMs 的下一个 targetHour:targetMinute:00.000 的 UTC 毫秒时间戳
+ * @param {number} nowMs
+ * @param {number} targetHour
+ * @param {number} [targetMinute]
+ * @param {string} [timeZone]
+ * @returns {number}
+ */
+export function computeNextWallClockInTimeZone(
+  nowMs,
+  targetHour,
+  targetMinute = 0,
+  timeZone = DEFAULT_APP_TIMEZONE
+) {
+  const n = Number(nowMs);
+  const h = Math.max(0, Math.min(23, Math.trunc(Number(targetHour) || 0)));
+  const m = Math.max(0, Math.min(59, Math.trunc(Number(targetMinute) || 0)));
+  const tz = String(timeZone || "").trim() || DEFAULT_APP_TIMEZONE;
+  const p = getDatePartsInTimeZone(n, tz);
+  if (!p) return n;
+
+  if (isFixedUtcPlus8TimeZone(tz)) {
+    let targetMs = Date.UTC(p.year, p.month - 1, p.day, h, m, 0, 0) - BEIJING_OFFSET_MS;
+    if (targetMs <= n) {
+      targetMs = Date.UTC(p.year, p.month - 1, p.day + 1, h, m, 0, 0) - BEIJING_OFFSET_MS;
+    }
+    return targetMs;
+  }
+
+  /** @param {number} dayOffset */
+  const resolveDayWallClock = (dayOffset) => {
+    const desiredUtcGuess = Date.UTC(p.year, p.month - 1, p.day + dayOffset, h, m, 0, 0);
+    let candidate = desiredUtcGuess;
+    for (let i = 0; i < 2; i += 1) {
+      const cp = getDatePartsInTimeZone(candidate, tz);
+      if (!cp) break;
+      const gotAsUtc = Date.UTC(cp.year, cp.month - 1, cp.day, cp.hour, cp.minute, 0, 0);
+      const diff = desiredUtcGuess - gotAsUtc;
+      if (diff === 0) break;
+      candidate += diff;
+    }
+    return candidate;
+  };
+
+  const todayTarget = resolveDayWallClock(0);
+  if (todayTarget > n) return todayTarget;
+  return resolveDayWallClock(1);
 }
 
 /**

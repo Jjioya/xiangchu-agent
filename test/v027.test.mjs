@@ -115,7 +115,7 @@ test("1. v0.2.7 wake context explicitly tags self vs auto source, passes selfWak
   const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
   assert.match(pkg.version, /^\d+\.\d+\.\d+/);
 
-  const baseNow = new Date(2026, 11, 17, 14, 0, 0).getTime();
+  const baseNow = new Date("2026-12-17T14:00:00+08:00").getTime();
 
   // 1a. Pure helper check for self vs auto (v0.3.0 natural prompt format)
   const selfPrompt = buildWakePromptContext({
@@ -262,8 +262,8 @@ test("1. v0.2.7 wake context explicitly tags self vs auto source, passes selfWak
 });
 
 test("2. v0.2.7 wake-loop watchdog detects healthy, stale (> max(cooldown*3, 180)m in awake hours), and error (consecutiveErrors >= 3) with structured log, telemetry, and drawer alert bar", async () => {
-  const awakeNow = new Date(2026, 11, 17, 15, 0, 0).getTime();
-  const quietNow = new Date(2026, 11, 17, 23, 30, 0).getTime();
+  const awakeNow = new Date("2026-12-17T15:00:00+08:00").getTime();
+  const quietNow = new Date("2026-12-17T23:30:00+08:00").getTime();
 
   // 2a. Pure watchdog evaluation: healthy / stale / quiet suppression / cooldown*3 threshold / error
   const wdHealthy = evaluateWakeWatchdog({
@@ -312,7 +312,7 @@ test("2. v0.2.7 wake-loop watchdog detects healthy, stale (> max(cooldown*3, 180
   assert.equal(wdQuiet.status, "healthy");
   const wdQuietDefault = evaluateWakeWatchdog({
     enabled: true,
-    now: new Date(2026, 11, 18, 2, 30, 0).getTime(),
+    now: new Date("2026-12-18T02:30:00+08:00").getTime(),
     lastWakeAt: quietNow - 300 * 60_000,
     consecutiveErrors: 0,
   });
@@ -431,7 +431,7 @@ test("2. v0.2.7 wake-loop watchdog detects healthy, stale (> max(cooldown*3, 180
   assert.equal(telemetryOk.wake.watchdogReason, "");
 
   // Simulate stale (no tick for 200 minutes during awake hours)
-  const staleNow = new Date(2026, 11, 18, 16, 0, 0).getTime();
+  const staleNow = new Date("2026-12-18T16:00:00+08:00").getTime();
   store.upsertWakeState({
     ...store.getWakeState("u-wd"),
     user_id: "u-wd",
@@ -568,7 +568,7 @@ test("3. v0.2.7 lorebook.json injects keyword hits into Depth-2 without pollutin
     },
   });
 
-  const t0 = new Date(2026, 11, 17, 21, 30, 0).getTime();
+  const t0 = new Date("2026-12-17T21:30:00+08:00").getTime();
   const engine = new ChatEngine({
     staticConfig: makeStaticConfig(),
     getRuntimeConfig: () => runtimeCfg,
@@ -631,7 +631,7 @@ test("4. v0.2.7 review polish: continuous cooldown_skip stays healthy (no stale 
     }),
   });
 
-  const morning = new Date(2026, 11, 17, 10, 0, 0).getTime();
+  const morning = new Date("2026-12-17T10:00:00+08:00").getTime();
   let curNow = morning;
   const worker = new WakeLoopWorker({
     store,

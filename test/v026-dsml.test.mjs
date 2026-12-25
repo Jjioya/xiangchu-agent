@@ -146,7 +146,7 @@ test("1. v0.2.6 DSML spaced half-width '|' calling my_wake_schedule executes cle
 
   // End-to-end ChatEngine dispatch
   const store = new SessionStore(":memory:");
-  const tNow = new Date(2026, 5, 10, 14, 30, 0).getTime();
+  const tNow = new Date("2026-06-10T14:30:00+08:00").getTime();
   let callIndex = 0;
   /** @type {any[]} */
   const sentOutbound = [];
@@ -315,7 +315,7 @@ test("3. v0.2.6 malformed or unclosed DSML markup strips cleanly and degrades sa
 
   // End-to-end ChatEngine degrades safely with 0 raw DSML leaked
   const store = new SessionStore(":memory:");
-  const tNow = new Date(2026, 5, 10, 14, 30, 0).getTime();
+  const tNow = new Date("2026-06-10T14:30:00+08:00").getTime();
   /** @type {any[]} */
   const sentOutbound = [];
   /** @type {string[]} */
