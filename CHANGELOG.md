@@ -2,6 +2,11 @@
 
 All notable changes to `xiangchu-agent` will be documented in this file.
 
+## [v0.1.1] - 2026-12-25
+
+### Fixed
+- Regenerated `package-lock.json` so all `resolved` URLs point to the official npm registry (`https://registry.npmjs.org/`) instead of `registry.npmmirror.com`.
+
 ## [v0.1.0] - 2026-12-25
 
 首个公开版本，整理自内部 v0.3.13，内置 `xiangchu-mem@0.4.0`（完成脱敏整理、零配置冷启动与内嵌本地记忆集成）。
