@@ -1,0 +1,17 @@
+node_modules/
+data/
+dist/
+workspace/
+logs/
+.env
+config/runtime.json
+config/persona-core.md
+config/stickers/
+config/few-shots.json
+config/lorebook.json
+*.sqlite*
+*.token
+*.opus
+*.log
+.DS_Store
+Thumbs.db

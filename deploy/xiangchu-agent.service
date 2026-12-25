@@ -1,0 +1,57 @@
+[Unit]
+Description=xiangchu-agent Companion AI Host
+Documentation=file:///opt/xiangchu-agent/current/deploy/DEPLOY.md
+After=network-online.target
+Wants=network-online.target
+# 防止致命配置/Schema/毒丸错误时无限高频空转重启（60 秒内最多拉起 5 次）
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# 建议使用独立的低权限系统用户运行服务
+User=xiangchu
+Group=xiangchu
+
+# 指向双槽位原子软链接目录（由 tools/upgrade.mjs 原子切换）
+WorkingDirectory=/opt/xiangchu-agent/current
+
+Environment=NODE_ENV=production
+# 如需通过本机代理访问上游 API，可在 shared/.env 中设置 HTTPS_PROXY / NO_PROXY
+Environment=NO_PROXY=127.0.0.1,localhost
+Environment=UPGRADE_STATE_FILE=/opt/xiangchu-agent/logs/upgrade-state.json
+EnvironmentFile=-/opt/xiangchu-agent/shared/.env
+
+ExecStartPre=/usr/bin/env node -e "process.exit(+process.versions.node.split('.')[0]>=24?0:1)"
+ExecStart=/usr/bin/env node /opt/xiangchu-agent/current/src/index.mjs
+
+# 进程异常退出自动拉起（配合 [Unit] StartLimit 避免高频空转）；收到 SIGTERM 时预留 25s 让 ChatEngine.waitForIdle() 完成活跃回合收尾
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=25
+
+# 资源上限保护，避免单进程 OOM 拖垮同机容器/服务
+MemoryMax=1G
+TasksMax=256
+
+# 安全加固（仅放开 shared 与 logs 写权限，其余文件系统只读）
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/opt/xiangchu-agent/shared /opt/xiangchu-agent/logs
+LimitNOFILE=65535
+
+# 日志归集至 systemd journal
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=xiangchu-agent
+
+[Install]
+WantedBy=multi-user.target

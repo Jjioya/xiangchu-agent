@@ -1,0 +1,212 @@
+{
+  "models": {
+    "chat": {
+      "provider": "openai-compatible",
+      "baseUrl": "${CHAT_API_BASE}",
+      "apiKey": "${CHAT_API_KEY}",
+      "model": "${CHAT_MODEL}",
+      "temperature": 0.75,
+      "stripHistoryThinking": true
+    },
+    "worker": {
+      "provider": "openai-compatible",
+      "baseUrl": "${WORKER_API_BASE}",
+      "apiKey": "${WORKER_API_KEY}",
+      "model": "${WORKER_MODEL}",
+      "temperature": 0.3
+    },
+    "imageGen": {
+      "enabled": false,
+      "provider": "openai-compatible",
+      "baseUrl": "",
+      "apiKey": "${IMAGE_GEN_API_KEY:-}",
+      "model": "",
+      "size": "auto",
+      "quality": "auto",
+      "outputFormat": "png",
+      "timeoutMs": 90000,
+      "outputDir": "./data/generated-images",
+      "inboundRefTtlHours": 24,
+      "inboundRefMaxCount": 20,
+      "referenceDirs": [],
+      "visualSelfReview": true
+    }
+  },
+  "memory": {
+    "backend": "${XIANGCHU_MEM_BACKEND:-embedded}",
+    "dbPath": "${XIANGCHU_MEM_DB_PATH:-./data/memory.sqlite}",
+    "protocol": "${XIANGCHU_MEM_PROTOCOL:-ndjson}",
+    "socketPath": "${XIANGCHU_MEM_SOCKET:-}",
+    "tokenFile": "${XIANGCHU_MEM_TOKEN_FILE:-}",
+    "clientId": "${XIANGCHU_MEM_CLIENT_ID:-xiangchu-agent}",
+    "timeoutMs": 2500,
+    "budgetTokens": 2800,
+    "limit": 2,
+    "minRecallScore": 0.45
+  },
+  "session": {
+    "unifiedConversation": true
+  },
+  "rollover": {
+    "softPromptTokens": 70000,
+    "idleMinutesAfterSoft": 20,
+    "hardTurnCap": 100,
+    "longGapHours": 6,
+    "tailTurnsKeep": 8
+  },
+  "depthInjection": {
+    "positionFromEnd": 2,
+    "role": "system",
+    "maxMemories": 2,
+    "maxMemoryChars": 4000,
+    "maxOpenLoops": 3,
+    "openLoopTtlDays": 5,
+    "openLoopTtlDaysNote": "默认 5 天（可在 3~5 天或按需调整；含今天/今晚/明天/后天等相对时间词的条目将按本地时区语义截止时间提前自动过期）",
+    "maxVerbalHabits": 2,
+    "verbalHabitTtlDays": 14,
+    "maxLingeringNotes": 2,
+    "lingeringNoteTtlDays": 7
+  },
+  "audio": {
+    "inboundSttEnabled": false,
+    "unsupportedFallbackText": "语音识别服务暂不可用，请先发送文字消息。",
+    "outboundTtsEnabled": false,
+    "audioTtlDays": 7,
+    "sttHotwords": [],
+    "sttHomophoneMap": {},
+    "senseVoice": {
+      "url": "${SENSEVOICE_URL:-http://127.0.0.1:8000/api/v1/asr}",
+      "lang": "${SENSEVOICE_LANG:-auto}",
+      "timeoutMs": 15000,
+      "maxAudioBytes": 10485760
+    },
+    "fishTts": {
+      "baseUrl": "https://api.fish.audio",
+      "apiKey": "${FISH_API_KEY}",
+      "model": "${FISH_MODEL:-s3-pro-free}",
+      "referenceId": "${FISH_REFERENCE_ID:-}",
+      "speed": "${FISH_SPEED:-0.95}",
+      "dynamicSpeedEnabled": true,
+      "styleOffsetEnabled": false,
+      "minSpeed": 0.8,
+      "maxSpeed": 1.25,
+      "format": "opus",
+      "timeoutMs": 15000,
+      "fallbackStyleTag": "[softly]",
+      "styleMap": {
+        "温柔": "[warmly]",
+        "轻声": "[softly]",
+        "笑": "[chuckling]",
+        "耳语": "[whispering]",
+        "叹气": "[sighing]",
+        "害羞": "[shy]"
+      }
+    }
+  },
+  "wakeLoop": {
+    "enabled": false,
+    "modelProfile": "chat",
+    "modelProfileNote": "后台自唤醒推理使用的模型档位：默认 chat（与主聊同模型同静态人设吃前缀缓存），可配回退 worker",
+    "temperature": 0.7,
+    "temperatureRangeNote": "建议在 0.3~1.0 间调整（合法范围 0~1.5，支持热重载）",
+    "recentChatTurns": 10,
+    "recentChatTurnsNote": "醒来前只读读取当前活跃会话最近 N 轮纯对话并附北京时间（默认 10，合法范围 4~20）",
+    "maxToolRounds": 5,
+    "maxToolRoundsNote": "后台自唤醒自由回合最多执行的工具步数（默认 5，硬上限 8；达上限关闭 tools 强制收口 JSON）",
+    "minIntervalMinutes": 15,
+    "maxIntervalMinutes": 240,
+    "activeChatSkipMinutes": 10,
+    "activeChatSkipMinutesNote": "自动巡检到点时，若距最后一条消息不足该分钟数则静默触发 chat_collision_skip（不干扰自排闹钟）",
+    "collisionRescheduleMinMinutes": 45,
+    "collisionRescheduleMaxMinutes": 75,
+    "collisionRescheduleNote": "触发聊天撞车跳过后，将 autoNextWakeAt 顺手推进到 now + random(45, 75) 分钟，彻底消除每分钟刷屏",
+    "quietHoursRespectSelfSchedule": true,
+    "importantYieldWindowMinutes": 15,
+    "importantBypassLimits": true,
+    "importantCollisionTimeoutMs": 45000,
+    "maxProactivePerDay": 10,
+    "dailyProactiveCap": 10,
+    "quietStartHour": 0,
+    "quietEndHour": 8,
+    "quietWakeMinute": 0,
+    "quietHoursNote": "默认北京时间 00:00~08:00 夜间静默（同时兼容跨午夜如 23~8）；晚上说晚安/睡了会提前触发动态睡眠锁",
+    "lateNightHintStartHour": 22,
+    "lateNightHintStartMinute": 30,
+    "watchdogGraceMinutes": 10,
+    "fragmentTtlDays": 3,
+    "maxInjectedFragments": 2
+  },
+  "books": {
+    "uploadDir": "./data/books",
+    "externalDir": "${BOOKS_EXTERNAL_DIR:-}",
+    "maxBookBytes": 52428800
+  },
+  "privateWorkspace": {
+    "sharedWorkspaceReadOnly": true,
+    "dir": "${PRIVATE_WORKSPACE_DIR:-./workspace/private}",
+    "subdirs": {
+      "notebook": "本子",
+      "scrapbook": "剪贴本",
+      "diary": "日记"
+    },
+    "personaCorePath": "./config/persona-core.md",
+    "diaryDir": "./workspace/diary",
+    "legacyLingeringNotesPath": "./workspace/lingering-notes.json",
+    "notebookPath": "./workspace/notebook/notebook.md",
+    "scrapbookPath": "./workspace/scrapbook/scrapbook.md",
+    "scrapbookAttachmentsDir": "./workspace/scrapbook/attachments",
+    "presencePath": "./workspace/presence.json",
+    "booksDir": "./workspace/books",
+    "readingScriptsDir": "./workspace/reading-scripts",
+    "readingMaterialsPath": "./workspace/reading-materials.md",
+    "photosDir": "./workspace/photos"
+  },
+  "butler": {
+    "enabled": false,
+    "maxSummaryChars": 400,
+    "visionMaxSummaryChars": 2400,
+    "longDocMaxSummaryChars": 6000,
+    "maxSteps": 8,
+    "timeoutMs": 20000,
+    "visionTimeoutMs": 45000,
+    "longDocTimeoutMs": 50000,
+    "chunkSizeChars": 6400,
+    "maxChunks": 10,
+    "chunkTimeoutMs": 30000,
+    "reduceTimeoutMs": 35000,
+    "maxFileBytes": 15728640,
+    "archiveMaxScanBytes": 33554432,
+    "allowedReadDirs": [],
+    "inboxDir": "./data/inbox",
+    "outputDir": "./data/butler-out",
+    "outputTtlDays": 7,
+    "mcpServers": []
+  },
+  "images": {
+    "whitelistDir": "config/stickers"
+  },
+  "stickers": {
+    "dir": "config/stickers",
+    "maxBytes": 2097152
+  },
+  "browser": {
+    "enabled": false,
+    "cdpUrl": "${BROWSER_CDP_URL:-http://127.0.0.1:9222}",
+    "allowPrivateHosts": false,
+    "allowInteract": false,
+    "minInteractIntervalMs": 800,
+    "maxScrollRepeats": 3,
+    "maxPageChars": 6000,
+    "actionTimeoutMs": 15000,
+    "authNoticeDomains": [],
+    "noVncUrl": "${BROWSER_NOVNC_URL:-}"
+  },
+  "ncm": {
+    "enabled": false,
+    "apiBase": "${NCM_API_BASE:-http://127.0.0.1:4000}",
+    "targetPlaylistId": "${NCM_TARGET_PLAYLIST_ID:-}",
+    "envFile": "${NCM_ENV_FILE:-}",
+    "recommendedStorePath": "./data/ncm-recommended.json",
+    "timeoutMs": 15000
+  }
+}

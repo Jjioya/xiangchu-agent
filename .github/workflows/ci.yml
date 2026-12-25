@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Syntax, Unit Tests & Zero-Config Cold Start (Node 24)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check syntax
+        run: node tools/check-syntax.mjs
+
+      - name: Run unit tests
+        run: node --test test/*.test.mjs
+
+      - name: Zero-config cold-start smoke test
+        run: |
+          node - <<'EOF'
+          import fs from "node:fs";
+          import os from "node:os";
+          import path from "node:path";
+          import { spawn } from "node:child_process";
+
+          const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "xiangchu-ci-smoke-"));
+          const port = 18971;
+          const env = {
+            ...process.env,
+            WEBCHAT_HOST: "127.0.0.1",
+            WEBCHAT_PORT: String(port),
+            AGENT_DB_PATH: path.join(tmp, "agent.sqlite"),
+            AGENT_AUDIO_DIR: path.join(tmp, "audio"),
+            WEBCHAT_TOKEN_FILE: path.join(tmp, "webchat.token"),
+            WEBCHAT_DEVICES_FILE: path.join(tmp, "webchat-devices.json"),
+            XIANGCHU_MEM_BACKEND: "embedded",
+            XIANGCHU_MEM_DB_PATH: path.join(tmp, "memory.sqlite"),
+            FEISHU_ENABLED: "false",
+          };
+          delete env.CHAT_API_BASE;
+          delete env.CHAT_API_KEY;
+          delete env.CHAT_MODEL;
+
+          const child = spawn(process.execPath, ["src/index.mjs"], {
+            cwd: process.cwd(),
+            env,
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+
+          let stderr = "";
+          child.stderr.on("data", (d) => { stderr += String(d); });
+
+          try {
+            const deadline = Date.now() + 15000;
+            let healthy = false;
+            while (Date.now() < deadline) {
+              if (child.exitCode !== null) {
+                throw new Error(`Process exited early with code ${child.exitCode}: ${stderr}`);
+              }
+              try {
+                const res = await fetch(`http://127.0.0.1:${port}/healthz`);
+                if (res.status === 200) {
+                  const data = await res.json();
+                  if (data?.ok === true) {
+                    healthy = true;
+                    break;
+                  }
+                }
+              } catch {
+                // wait for server startup
+              }
+              await new Promise((r) => setTimeout(r, 250));
+            }
+            if (!healthy) {
+              throw new Error(`Cold-start /healthz timed out. stderr=${stderr}`);
+            }
+
+            const token = fs.readFileSync(path.join(tmp, "webchat.token"), "utf8").trim();
+            const chatRes = await fetch(`http://127.0.0.1:${port}/api/chat`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+                Origin: `http://127.0.0.1:${port}`,
+              },
+              body: JSON.stringify({ text: "你好" }),
+            });
+            if (chatRes.status !== 200) {
+              throw new Error(`Expected 200 on zero-config /api/chat, got ${chatRes.status}`);
+            }
+            const chatJson = await chatRes.json();
+            if (chatJson?.action?.type !== "system" || !String(chatJson?.action?.text || "").includes("CHAT_API_BASE")) {
+              throw new Error(`Unexpected zero-config reply: ${JSON.stringify(chatJson)}`);
+            }
+
+            child.kill("SIGTERM");
+            await new Promise((resolve, reject) => {
+              const t = setTimeout(() => reject(new Error("Shutdown timed out")), 10000);
+              child.once("exit", (code) => {
+                clearTimeout(t);
+                if (code !== 0) reject(new Error(`Non-zero exit on SIGTERM: ${code}`));
+                else resolve();
+              });
+            });
+            console.log("CI zero-config cold-start smoke test passed.");
+          } finally {
+            if (child.exitCode === null) child.kill("SIGKILL");
+            fs.rmSync(tmp, { recursive: true, force: true });
+          }
+          EOF

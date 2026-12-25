@@ -1,0 +1,46 @@
+{
+  "name": "xiangchu-agent",
+  "version": "0.1.0",
+  "description": "Self-hosted long-term companion Agent host with lazy rollover, Depth-2 persona injection, embedded xiangchu-mem SQLite memory, and Feishu & WebChat channels.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Jjioya/xiangchu-agent.git"
+  },
+  "homepage": "https://github.com/Jjioya/xiangchu-agent#readme",
+  "bugs": {
+    "url": "https://github.com/Jjioya/xiangchu-agent/issues"
+  },
+  "keywords": [
+    "agent",
+    "ai-companion",
+    "chatbot",
+    "memory",
+    "sqlite",
+    "webchat",
+    "feishu",
+    "self-hosted",
+    "xiangchu-mem"
+  ],
+  "scripts": {
+    "start": "node src/index.mjs",
+    "check": "node tools/check-syntax.mjs",
+    "test": "node --test test/*.test.mjs",
+    "approve-memories": "node tools/approve-memories.mjs",
+    "doctor": "node tools/doctor.mjs",
+    "export-portable-backup": "node tools/export-portable-backup.mjs",
+    "import-legacy-archive": "node tools/import-legacy-archive.mjs",
+    "pack": "node tools/pack-release.mjs",
+    "pack-soul": "node tools/pack-soul.mjs",
+    "restore-soul": "node tools/restore-soul.mjs",
+    "upgrade": "node tools/upgrade.mjs"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.40.0",
+    "xiangchu-mem": "0.4.0"
+  }
+}

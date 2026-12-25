@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "_note": "轻量世界书示例：仅存放外部事件与场合暗语，严禁混入性格/人设描述；关键词须使用至少 2 字的具体短语，严禁使用单字宽泛词。复制到 config/lorebook.json 后按需自定义。",
+  "scanTurns": 1,
+  "entries": [
+    {
+      "id": "bedtime-reading",
+      "title": "睡前念书节奏",
+      "keywords": [
+        "今晚念一段",
+        "睡前念一段",
+        "给我念一段"
+      ],
+      "content": "当前进入睡前念书场合：节奏放缓、断句略短，顺着书页或话题轻声念读，不额外展开长篇点评。",
+      "cooldownTurns": 4,
+      "enabled": true
+    }
+  ]
+}
