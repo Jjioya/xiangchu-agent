@@ -150,6 +150,7 @@ async function main() {
   const bookLibrary = new BookLibrary({
     store,
     getBooksConfig: () => runtimeManager.get().books,
+    getTimeZone: () => runtimeManager.get().wakeLoop?.timezone,
     projectRoot: PROJECT_ROOT,
   });
   bookLibrary.scanExternalDir();

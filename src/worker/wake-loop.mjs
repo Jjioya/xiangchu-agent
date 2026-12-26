@@ -17,13 +17,13 @@ import {
 } from "../core/log-sanitizer.mjs";
 import {
   DEFAULT_APP_TIMEZONE,
+  isFixedUtcPlus8TimeZone,
   formatWakeContextClockHint,
   formatClockHHMMSS,
   formatLocalDateTimeSec,
+  formatShortDateClock,
+  formatDateTimeTextInTimeZone,
   formatDurationZh,
-  formatBeijingShortDateClock,
-  formatBeijingDateTimeText,
-  getBeijingDateParts,
   getDatePartsInTimeZone,
   computeNextWallClockInTimeZone,
 } from "../core/clock.mjs";
@@ -195,23 +195,25 @@ export function sampleCollisionRescheduleMinutes(cfg = {}, randomFn = Math.rando
 }
 
 /**
- * 判断当前时间戳是否处于北京时间睡前晚安选择窗口（22:00 ~ 23:50 含端点）
+ * 判断当前时间戳是否处于目标时区（默认 Asia/Shanghai 北京时间）睡前晚安选择窗口（22:00 ~ 23:50 含端点）
  * @param {number} nowMs
+ * @param {string} [timeZone]
  * @returns {boolean}
  */
-export function isBeijingBedtimeWindow(nowMs) {
-  const p = getBeijingDateParts(nowMs);
+export function isBeijingBedtimeWindow(nowMs, timeZone = DEFAULT_WAKE_TIMEZONE) {
+  const p = getDatePartsInTimeZone(nowMs, timeZone);
   if (!p) return false;
   const totalMins = p.hour * 60 + p.minute;
   return totalMins >= 22 * 60 && totalMins <= 23 * 60 + 50;
 }
 
 /**
- * 清洗单条主聊消息为后台唤醒只读视野行（剥离 <think>、工具标记与图片 base64，前置北京时间 MM-DD HH:mm）
+ * 清洗单条主聊消息为后台唤醒只读视野行（剥离 <think>、工具标记与图片 base64，前置目标时区 MM-DD HH:mm）
  * @param {ReadonlyArray<{ role: string, content: string, created_at?: number }>} messages
+ * @param {string} [timeZone]
  * @returns {string[]}
  */
-export function formatRecentChatLinesForWake(messages) {
+export function formatRecentChatLinesForWake(messages, timeZone = DEFAULT_WAKE_TIMEZONE) {
   if (!Array.isArray(messages) || messages.length === 0) return [];
   /** @type {string[]} */
   const lines = [];
@@ -229,7 +231,7 @@ export function formatRecentChatLinesForWake(messages) {
     if (text.length > MAX_WAKE_CHAT_LINE_CHARS) {
       text = `${text.slice(0, MAX_WAKE_CHAT_LINE_CHARS - 1)}…`;
     }
-    const stamp = formatBeijingShortDateClock(msg.created_at);
+    const stamp = formatShortDateClock(msg.created_at, timeZone);
     const speaker = role === "user" ? "对方" : "你";
     lines.push(stamp ? `[${stamp}] ${speaker}：${text}` : `${speaker}：${text}`);
   }
@@ -1606,24 +1608,28 @@ export function buildWakeBackgroundTools(deps = {}) {
  *   privateWorkspaceFiles?: Array<{ relPath: string, mtimeMs?: number }>,
  *   proactiveRemainingToday?: number,
  *   bedtimeChoiceHint?: boolean,
- *   availableToolNames?: string[]
+ *   availableToolNames?: string[],
+ *   timeZone?: string
  * }} params
  * @returns {import('../types.mjs').PromptMessage[]}
  */
 export function buildWakePromptContext(params) {
   const wakeSource = params.wakeSource === "self" ? "self" : "auto";
+  const tz = String(params.timeZone || "").trim() || DEFAULT_WAKE_TIMEZONE;
+  const isBeijingTz = isFixedUtcPlus8TimeZone(tz);
   const selfWakeNote = String(params.selfWakeNote || "").trim();
   const presenceActivity = String(params.presenceActivity || "").trim();
   const presenceDetail = String(params.presenceDetail || "").trim();
-  const presenceUpdatedAtText = formatBeijingShortDateClock(params.presenceUpdatedAt);
+  const presenceUpdatedAtText = formatShortDateClock(params.presenceUpdatedAt, tz);
   const previousActivity = String(params.previousActivity || "").trim();
   const personaCore = String(params.personaCoreText || "").trim();
 
-  const beijingNowText = formatBeijingDateTimeText(params.now);
+  const zonedNowText = formatDateTimeTextInTimeZone(params.now, tz);
   const clockHint = formatWakeContextClockHint({
     nowMs: params.now,
     lastUserMsgAt: params.lastUserMsgAt,
     lastWakeAt: params.lastWakeAt,
+    timeZone: tz,
   });
 
   const lastAsstAt = Number(params.lastAssistantMsgAt || 0);
@@ -1674,21 +1680,29 @@ export function buildWakePromptContext(params) {
 
   // 时间与现状
   const statusLines = [
-    `[此刻北京时间] ${beijingNowText || clockHint.currentTimeText}`,
+    isBeijingTz
+      ? `[此刻北京时间] ${zonedNowText || clockHint.currentTimeText}`
+      : `[此刻时间（${tz}）] ${zonedNowText || clockHint.currentTimeText}`,
     `- 距对方上次说话：${clockHint.sinceLastUserMsgText}；距你上次说话：${sinceLastAssistantMsg}；距上次醒神：${clockHint.sinceLastWakeText}`,
     `- 今日还能主动发消息：${remainingToday} 次；上一条主动消息是否未读：${lastUnread ? "是（对方还没回）" : "否"}`,
     `- 当前活动记录：${presenceSummary}`,
   ];
   if (params.bedtimeChoiceHint) {
     statusLines.push(
-      "- [夜深提醒] 现在已是北京时间夜里十点后，对方今晚还没跟你说晚安或睡了。你可以完全凭自己的心意，选择要不要顺口提醒他早点歇着、道声晚安，或者继续安静待着，完全不强求、不打卡。"
+      isBeijingTz
+        ? "- [夜深提醒] 现在已是北京时间夜里十点后，对方今晚还没跟你说晚安或睡了。你可以完全凭自己的心意，选择要不要顺口提醒他早点歇着、道声晚安，或者继续安静待着，完全不强求、不打卡。"
+        : `- [夜深提醒] 现在已是夜里十点后（${tz}），对方今晚还没跟你说晚安或睡了。你可以完全凭自己的心意，选择要不要顺口提醒他早点歇着、道声晚安，或者继续安静待着，完全不强求、不打卡。`
     );
   }
   userSections.push(statusLines.join("\n"));
 
   // 近期主聊视野（只读）
   if (recentChatLines.length > 0) {
-    userSections.push(`[近期对话（只读参考，北京时间）]\n${recentChatLines.join("\n")}`);
+    userSections.push(
+      isBeijingTz
+        ? `[近期对话（只读参考，北京时间）]\n${recentChatLines.join("\n")}`
+        : `[近期对话（只读参考，${tz}）]\n${recentChatLines.join("\n")}`
+    );
   } else {
     userSections.push("[近期对话（只读参考）]\n当前会话里还没有近期对话记录。");
   }
@@ -1717,7 +1731,7 @@ export function buildWakePromptContext(params) {
     const fileText = privateFiles
       .slice(0, 12)
       .map((f) => {
-        const mt = formatBeijingShortDateClock(f.mtimeMs);
+        const mt = formatShortDateClock(f.mtimeMs, tz);
         return mt ? `${f.relPath}（${mt}）` : f.relPath;
       })
       .join("、");
@@ -2360,10 +2374,10 @@ export class WakeLoopWorker {
   /**
    * 向滚动流水追加一条事件：
    * - 连续相同 outcome 的 unread_skip / cooldown_skip 原地折叠合并（更新最新时间、累加 repeatCount、保留 firstAt/lastAt），绝不挤掉真正的 spoken/silent/note 事件；
-   * - 其他事件按需支持 dedupeSameWindow。
+   * - 其他事件按需支持 dedupeSameWindow / foldSameWindow（同窗口同锚点原地折叠累加 repeatCount）。
    * @param {Array<{ at: number, source: 'self'|'auto', scheduledAt: number, note: string, outcome: string, rawAction?: string, reason: string, durationMs: number, firstAt?: number, lastAt?: number, repeatCount?: number }>} existingEvents
    * @param {{ at: number, source: 'self'|'auto', scheduledAt?: number, note?: string, outcome: string, rawAction?: string, reason?: string, durationMs?: number }} event
-   * @param {{ dedupeSameWindow?: boolean }} [opts]
+   * @param {{ dedupeSameWindow?: boolean, foldSameWindow?: boolean }} [opts]
    */
   _appendEventToList(existingEvents, event, opts = {}) {
     const rawAction = sanitizeWakeActionToken(event.rawAction || "");
@@ -2373,6 +2387,7 @@ export class WakeLoopWorker {
     const at = Math.trunc(Number(event.at || this.nowFn()));
     const outcome = sanitizeLogText(event.outcome || "silent", 32) || "silent";
     const isFoldableSkip = outcome === "unread_skip" || outcome === "cooldown_skip";
+    const foldSameWindow = Boolean(opts.foldSameWindow);
     const normalized = {
       at,
       source: /** @type {'self'|'auto'} */ (event.source === "self" ? "self" : "auto"),
@@ -2385,12 +2400,39 @@ export class WakeLoopWorker {
       ...(delivery ? { delivery } : {}),
       reason: sanitizeWakeReason(event.reason || ""),
       durationMs: Math.max(0, Math.round(Number(event.durationMs || 0))),
-      ...(isFoldableSkip ? { firstAt: at, lastAt: at, repeatCount: 1 } : {}),
+      ...(isFoldableSkip || foldSameWindow ? { firstAt: at, lastAt: at, repeatCount: 1 } : {}),
     };
     const list = Array.isArray(existingEvents) ? existingEvents : [];
     if (isFoldableSkip && list.length > 0) {
       const prev = list[list.length - 1];
       if (prev.outcome === normalized.outcome) {
+        const nextRepeatCount = Math.max(1, Number(prev.repeatCount || 1)) + 1;
+        const merged = {
+          ...prev,
+          at: normalized.at,
+          firstAt: prev.firstAt || prev.at,
+          lastAt: normalized.at,
+          repeatCount: nextRepeatCount,
+          scheduledAt: normalized.scheduledAt,
+          reason: normalized.reason || prev.reason,
+          durationMs: normalized.durationMs,
+        };
+        return {
+          appended: false,
+          merged: true,
+          repeatCount: nextRepeatCount,
+          events: [...list.slice(0, -1), merged],
+        };
+      }
+    }
+    if (foldSameWindow && list.length > 0) {
+      const prev = list[list.length - 1];
+      if (
+        prev.source === normalized.source &&
+        prev.outcome === normalized.outcome &&
+        prev.scheduledAt === normalized.scheduledAt &&
+        prev.reason === normalized.reason
+      ) {
         const nextRepeatCount = Math.max(1, Number(prev.repeatCount || 1)) + 1;
         const merged = {
           ...prev,
@@ -3095,8 +3137,8 @@ export class WakeLoopWorker {
     }
 
     if (action === "history") {
-      const prevSecClock = formatClockHHMMSS(previousScheduledAt) || "未排期";
-      const effectiveSecClock = formatClockHHMMSS(beforeStatus.nextWakeAt) || "未排期";
+      const prevSecClock = formatClockHHMMSS(previousScheduledAt, wakeTimeZone) || "未排期";
+      const effectiveSecClock = formatClockHHMMSS(beforeStatus.nextWakeAt, wakeTimeZone) || "未排期";
       const sourceLabel = beforeStatus.nextWakeSource === "self" ? "自排" : "自动节奏";
       const rawLimit = Number(args?.limit);
       const limit =
@@ -3105,15 +3147,15 @@ export class WakeLoopWorker {
           : MAX_RECENT_WAKE_EVENTS;
       const recentEvents = beforeStatus.recentEvents.slice(-limit).map((ev) => ({
         ...ev,
-        atTime: formatLocalDateTimeSec(ev.at),
-        atClock: formatClockHHMMSS(ev.at),
-        scheduledTime: ev.scheduledAt ? formatLocalDateTimeSec(ev.scheduledAt) : "",
-        scheduledClock: ev.scheduledAt ? formatClockHHMMSS(ev.scheduledAt) : "",
+        atTime: formatLocalDateTimeSec(ev.at, wakeTimeZone),
+        atClock: formatClockHHMMSS(ev.at, wakeTimeZone),
+        scheduledTime: ev.scheduledAt ? formatLocalDateTimeSec(ev.scheduledAt, wakeTimeZone) : "",
+        scheduledClock: ev.scheduledAt ? formatClockHHMMSS(ev.scheduledAt, wakeTimeZone) : "",
       }));
       const recentErrors = beforeStatus.recentErrors.slice(-MAX_RECENT_WAKE_ERRORS).map((er) => ({
         ...er,
-        atTime: formatLocalDateTimeSec(er.at),
-        atClock: formatClockHHMMSS(er.at),
+        atTime: formatLocalDateTimeSec(er.at, wakeTimeZone),
+        atClock: formatClockHHMMSS(er.at, wakeTimeZone),
       }));
       this._logLine("info", "my_wake_schedule", {
         action: "history",
@@ -3135,11 +3177,11 @@ export class WakeLoopWorker {
         effectiveScheduledClock: effectiveSecClock,
         customWake: beforeStatus.customWake,
         lastWakeAt: beforeStatus.lastWakeAt,
-        lastWakeClock: formatClockHHMMSS(beforeStatus.lastWakeAt),
-        lastWakeTime: formatLocalDateTimeSec(beforeStatus.lastWakeAt),
+        lastWakeClock: formatClockHHMMSS(beforeStatus.lastWakeAt, wakeTimeZone),
+        lastWakeTime: formatLocalDateTimeSec(beforeStatus.lastWakeAt, wakeTimeZone),
         lastEventAt: beforeStatus.lastEventAt,
-        lastEventClock: formatClockHHMMSS(beforeStatus.lastEventAt),
-        lastEventTime: formatLocalDateTimeSec(beforeStatus.lastEventAt),
+        lastEventClock: formatClockHHMMSS(beforeStatus.lastEventAt, wakeTimeZone),
+        lastEventTime: formatLocalDateTimeSec(beforeStatus.lastEventAt, wakeTimeZone),
         lastWakeSource: beforeStatus.lastWakeSource,
         lastWakeOutcome: beforeStatus.lastWakeOutcome,
         lastWakeReason: beforeStatus.lastWakeReason,
@@ -3515,12 +3557,13 @@ export class WakeLoopWorker {
   }
 
   /**
-   * 只读读取当前活跃会话最近 N 轮纯对话（剥离 <think> / 工具标记 / 图片 base64，附北京时间 MM-DD HH:mm）
+   * 只读读取当前活跃会话最近 N 轮纯对话（剥离 <think> / 工具标记 / 图片 base64，附目标时区 MM-DD HH:mm）
    * @param {string} userId
    * @param {number} turns
+   * @param {string} [timeZone]
    * @returns {string[]}
    */
-  _readRecentChatLines(userId, turns) {
+  _readRecentChatLines(userId, turns, timeZone = DEFAULT_WAKE_TIMEZONE) {
     if (!this.store || typeof this.store.getCurrentSession !== "function") return [];
     const session = this.store.getCurrentSession(userId);
     if (!session || !session.session_id) return [];
@@ -3530,7 +3573,7 @@ export class WakeLoopWorker {
         : typeof this.store.getSessionMessages === "function"
           ? this.store.getSessionMessages(session.session_id).slice(-turns * 2)
           : [];
-    return formatRecentChatLinesForWake(rows);
+    return formatRecentChatLinesForWake(rows, timeZone);
   }
 
   /**
@@ -3609,6 +3652,8 @@ export class WakeLoopWorker {
                 : undefined,
             chapterTitle: typeof args.chapterTitle === "string" ? args.chapterTitle : undefined,
             resetBookmark: args.resetBookmark === true,
+            now: ctx.now,
+            timeZone: this.getRuntimeConfig().wakeLoop?.timezone || DEFAULT_WAKE_TIMEZONE,
           }
         );
         if (!readRes.ok) return { ok: false, content: readRes.error || "读取书库正文失败。" };
@@ -4112,7 +4157,8 @@ export class WakeLoopWorker {
      *   customWake?: { scheduledAt: number, note: string, createdAt: number, priority: 'normal' | 'important', pendingFire?: boolean } | null,
      *   preserveNextWakeAt?: number,
      *   clearSleepLock?: boolean,
-     *   dedupeSameWindow?: boolean
+     *   dedupeSameWindow?: boolean,
+     *   foldSameWindow?: boolean
      * }} info
      */
     const recordSkipOutcome = (info) => {
@@ -4128,7 +4174,10 @@ export class WakeLoopWorker {
           reason: info.reason,
           durationMs,
         },
-        { dedupeSameWindow: Boolean(info.dedupeSameWindow) }
+        {
+          dedupeSameWindow: Boolean(info.dedupeSameWindow),
+          foldSameWindow: Boolean(info.foldSameWindow),
+        }
       );
       this._updateLedgerEntry(activeUserId, {
         ...(info.customWake !== undefined ? { customWake: info.customWake } : {}),
@@ -4161,7 +4210,7 @@ export class WakeLoopWorker {
       const shouldLog =
         evUpdate.appended ||
         (evUpdate.merged &&
-          info.outcome === "unread_skip" &&
+          (info.outcome === "unread_skip" || info.foldSameWindow) &&
           evUpdate.repeatCount % 30 === 0);
       if (shouldLog) {
         this._logLine("info", "wake-loop/tick", {
@@ -4372,9 +4421,13 @@ export class WakeLoopWorker {
         };
       }
 
-      // 硬刹车 ③：未读不连发锁（last_proactive_unread == true）
+      // 硬刹车 ③：未读不连发锁（last_proactive_unread == true；只顺延不提前，不覆写更晚排期）
       if (state.last_proactive_unread) {
-        const nextWakeAt = now + clampWakeMinutes(60, minMin, maxMin) * MINUTE_MS;
+        const nextWakeAt = Math.max(
+          state.next_wake_at || 0,
+          ledger.autoNextWakeAt || 0,
+          now + clampWakeMinutes(60, minMin, maxMin) * MINUTE_MS
+        );
         const reason = "上一条主动消息未读，未读锁跳过连发";
         recordSkipOutcome({
           source: "auto",
@@ -4394,8 +4447,21 @@ export class WakeLoopWorker {
         };
       }
 
-      // 硬刹车 ④：每日主动发言上限（默认 10 条，跨天自动重置）
+      // 到点门禁：严格尊重 state.next_wake_at，未到下次唤醒时间不触发推理、不提前落账刷日志
+      const effectiveAutoDueAt = state.next_wake_at > 0 ? state.next_wake_at : 0;
+      if (effectiveAutoDueAt > 0 && now < effectiveAutoDueAt) {
+        return {
+          decision: "SKIP_NOT_DUE",
+          output: "[SILENT]",
+          lastWakeAt: ledger.lastWakeAt || state.last_wake_at,
+          nextWakeAt: effectiveAutoDueAt,
+          activity: state.activity,
+        };
+      }
+
+      // 硬刹车 ④：每日主动发言上限（默认 10 条，跨天自动重置；仅到点后落账，scheduledAt 锚定次日 00:00:00 并支持同窗口折叠）
       if (state.proactive_count_today >= dailyCap) {
+        const dailyCapResetAt = computeNextWallClockInTimeZone(now, 0, 0, wakeTimeZone);
         const nextWakeAt = now + clampWakeMinutes(maxMin, minMin, maxMin) * MINUTE_MS;
         const reason = `已达今日主动消息上限（${dailyCap} 次）`;
         recordSkipOutcome({
@@ -4404,26 +4470,15 @@ export class WakeLoopWorker {
           lastAction: "SKIP_DAILY_CAP",
           reason,
           nextWakeAt,
-          scheduledAt: nextWakeAt,
+          scheduledAt: dailyCapResetAt,
           dedupeSameWindow: true,
+          foldSameWindow: true,
         });
         return {
           decision: "SKIP_DAILY_CAP",
           output: "[SILENT]",
           lastWakeAt: ledger.lastWakeAt || state.last_wake_at,
           nextWakeAt,
-          activity: state.activity,
-        };
-      }
-
-      // 到点门禁：严格尊重 state.next_wake_at，未到下次唤醒时间不触发推理
-      const effectiveAutoDueAt = state.next_wake_at > 0 ? state.next_wake_at : 0;
-      if (effectiveAutoDueAt > 0 && now < effectiveAutoDueAt) {
-        return {
-          decision: "SKIP_NOT_DUE",
-          output: "[SILENT]",
-          lastWakeAt: ledger.lastWakeAt || state.last_wake_at,
-          nextWakeAt: effectiveAutoDueAt,
           activity: state.activity,
         };
       }
@@ -4498,7 +4553,11 @@ export class WakeLoopWorker {
       typeof this.store.getLastAssistantMessageAt === "function"
         ? this.store.getLastAssistantMessageAt(activeUserId)
         : 0;
-    const recentChatLines = this._readRecentChatLines(activeUserId, wakeRecentChatTurns);
+    const recentChatLines = this._readRecentChatLines(
+      activeUserId,
+      wakeRecentChatTurns,
+      wakeTimeZone
+    );
     const privateWorkspaceFiles =
       this.privateWorkspace && typeof this.privateWorkspace.listFilesWithMeta === "function"
         ? (() => {
@@ -4507,7 +4566,7 @@ export class WakeLoopWorker {
           })()
         : [];
     const bedtimeChoiceHint =
-      isBeijingBedtimeWindow(now) && !(state.sleep_lock_until > now);
+      isBeijingBedtimeWindow(now, wakeTimeZone) && !(state.sleep_lock_until > now);
 
     const wakeTools = buildWakeBackgroundTools({
       bookLibrary: this.bookLibrary,
@@ -4521,6 +4580,7 @@ export class WakeLoopWorker {
     const wakeContextInput = {
       now,
       wakeSource,
+      timeZone: wakeTimeZone,
       personaCoreText: this.personaCoreText,
       selfWakeNote,
       presenceActivity: effectivePresenceActivity,
@@ -4858,7 +4918,7 @@ export class WakeLoopWorker {
             toolRoundsUsed,
             toolCalls: toolCallsSummary,
             contextFields: {
-              currentTimeText: formatBeijingDateTimeText(now),
+              currentTimeText: formatDateTimeTextInTimeZone(now, wakeTimeZone),
               wakeSource,
               proactiveRemainingToday: wakeContextInput.proactiveRemainingToday,
               recentChatTurnsCount: recentChatLines.length,
@@ -4888,6 +4948,7 @@ export class WakeLoopWorker {
             quietStartHour: quietStart,
             quietEndHour: quietEnd,
             quietWakeMinute,
+            timeZone: wakeTimeZone,
             sleepLockUntil: 0,
             lastWakeAt: now,
             lastHeartbeatAt: now,

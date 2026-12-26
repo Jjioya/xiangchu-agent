@@ -196,7 +196,7 @@ test("BookLibrary enforces SHA-256 deduplication, one-time chapter/paragraph SQL
     fs.unlinkSync(first.book.file_path);
 
     // 5. 「今晚念一段」 via BookLibrary & Butler MCP tool: 1~3 substantial paragraph segments (never tiny fragments) + voice hint + automatic bookmark advance
-    const nightTs = new Date(2026, 6, 10, 23, 0, 0).getTime();
+    const nightTs = Date.parse("2026-07-10T23:00:00+08:00");
     const p1 = library.readNextPassage(first.book.id, { paragraphs: 1, now: nightTs });
     assert.equal(p1.ok, true);
     assert.equal(p1.finished, false);

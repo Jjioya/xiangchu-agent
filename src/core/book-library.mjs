@@ -8,6 +8,10 @@ import {
   sanitizeSafeFileName,
   readZipEntries,
 } from "./file-utils.mjs";
+import {
+  DEFAULT_APP_TIMEZONE,
+  getDatePartsInTimeZone,
+} from "./clock.mjs";
 
 export const DEFAULT_MAX_BOOK_BYTES = 50 * 1024 * 1024;
 export const ALLOWED_BOOK_EXTENSIONS = new Set([".epub", ".txt"]);
@@ -454,6 +458,7 @@ export class BookLibrary {
    * @param {{
    *   store: import('./session-store.mjs').SessionStore,
    *   getBooksConfig: () => import('../types.mjs').BooksConfig | undefined,
+   *   getTimeZone?: () => string | undefined,
    *   projectRoot?: string,
    *   logger?: Pick<Console, 'info'|'warn'|'error'>
    * }} opts
@@ -461,6 +466,7 @@ export class BookLibrary {
   constructor(opts) {
     this.store = opts.store;
     this.getBooksConfig = opts.getBooksConfig;
+    this.getTimeZone = opts.getTimeZone;
     this.projectRoot = opts.projectRoot ? path.resolve(opts.projectRoot) : process.cwd();
     this.logger = opts.logger ?? console;
   }
@@ -782,7 +788,8 @@ export class BookLibrary {
    *   paragraphIndex?: number,
    *   chapterTitle?: string,
    *   resetBookmark?: boolean,
-   *   now?: number
+   *   now?: number,
+   *   timeZone?: string
    * }} [opts]
    * @returns {{
    *   ok: boolean,
@@ -995,7 +1002,12 @@ export class BookLibrary {
       maxSegments: 3,
     });
 
-    const hour = new Date(now).getHours();
+    const tz =
+      (typeof opts.timeZone === "string" && opts.timeZone.trim()) ||
+      (typeof this.getTimeZone === "function" ? this.getTimeZone() : "") ||
+      DEFAULT_APP_TIMEZONE;
+    const parts = getDatePartsInTimeZone(now, tz);
+    const hour = parts ? parts.hour : new Date(now).getHours();
     const recommendedVoice =
       hour >= 22 || hour < 6 ? "[voice: 轻声]" : "[voice: 温柔]";
 

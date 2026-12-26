@@ -40,7 +40,7 @@ export const DEFAULT_APP_TIMEZONE = "Asia/Shanghai";
  * @param {string} tz
  * @returns {boolean}
  */
-function isFixedUtcPlus8TimeZone(tz) {
+export function isFixedUtcPlus8TimeZone(tz) {
   return (
     tz === "Asia/Shanghai" ||
     tz === "Asia/Chongqing" ||
@@ -52,9 +52,9 @@ function isFixedUtcPlus8TimeZone(tz) {
 }
 
 /**
- * 获取指定时间戳在北京时间（UTC+8）下的年月日、星期与时分
+ * 获取指定时间戳在北京时间（UTC+8）下的年月日、星期与时分秒
  * @param {number | null | undefined} ts
- * @returns {{ year: number, month: number, day: number, weekday: string, hour: number, minute: number } | null}
+ * @returns {{ year: number, month: number, day: number, weekday: string, hour: number, minute: number, second: number } | null}
  */
 export function getBeijingDateParts(ts) {
   const n = Number(ts);
@@ -68,14 +68,15 @@ export function getBeijingDateParts(ts) {
     weekday: SHORT_WEEKDAYS_ZH[d.getUTCDay()] || "",
     hour: d.getUTCHours(),
     minute: d.getUTCMinutes(),
+    second: d.getUTCSeconds(),
   };
 }
 
 /**
- * 获取指定时间戳在目标 IANA 时区（默认 Asia/Shanghai）下的年月日、星期与时分
+ * 获取指定时间戳在目标 IANA 时区（默认 Asia/Shanghai）下的年月日、星期与时分秒
  * @param {number | null | undefined} ts
  * @param {string} [timeZone]
- * @returns {{ year: number, month: number, day: number, weekday: string, hour: number, minute: number } | null}
+ * @returns {{ year: number, month: number, day: number, weekday: string, hour: number, minute: number, second: number } | null}
  */
 export function getDatePartsInTimeZone(ts, timeZone = DEFAULT_APP_TIMEZONE) {
   const n = Number(ts);
@@ -93,6 +94,7 @@ export function getDatePartsInTimeZone(ts, timeZone = DEFAULT_APP_TIMEZONE) {
       weekday: "short",
       hour: "2-digit",
       minute: "2-digit",
+      second: "2-digit",
       hour12: false,
     });
     const parts = fmt.formatToParts(new Date(n));
@@ -107,6 +109,7 @@ export function getDatePartsInTimeZone(ts, timeZone = DEFAULT_APP_TIMEZONE) {
     const rawHour = Number(map.hour);
     const hour = rawHour === 24 ? 0 : rawHour;
     const minute = Number(map.minute);
+    const second = Number(map.second);
     const weekdayIndexMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
     const weekdayIdx =
       weekdayIndexMap[/** @type {keyof typeof weekdayIndexMap} */ (map.weekday)] ?? 0;
@@ -120,10 +123,50 @@ export function getDatePartsInTimeZone(ts, timeZone = DEFAULT_APP_TIMEZONE) {
       weekday: SHORT_WEEKDAYS_ZH[weekdayIdx] || "",
       hour: Number.isFinite(hour) ? hour : 0,
       minute: Number.isFinite(minute) ? minute : 0,
+      second: Number.isFinite(second) ? second : 0,
     };
   } catch {
     return getBeijingDateParts(n);
   }
+}
+
+/**
+ * 将目标时区（默认 Asia/Shanghai）下的墙上时钟 (year, month[1..12], day, hour, minute, second, ms) 转换为 UTC 毫秒时间戳
+ * @param {number} year
+ * @param {number} month
+ * @param {number} day
+ * @param {number} hour
+ * @param {number} minute
+ * @param {number} second
+ * @param {number} ms
+ * @param {string} [timeZone]
+ * @returns {number}
+ */
+function wallClockToUtcMs(
+  year,
+  month,
+  day,
+  hour,
+  minute,
+  second = 0,
+  ms = 0,
+  timeZone = DEFAULT_APP_TIMEZONE
+) {
+  const tz = String(timeZone || "").trim() || DEFAULT_APP_TIMEZONE;
+  const desiredUtcGuess = Date.UTC(year, month - 1, day, hour, minute, second, ms);
+  if (isFixedUtcPlus8TimeZone(tz)) {
+    return desiredUtcGuess - BEIJING_OFFSET_MS;
+  }
+  let candidate = desiredUtcGuess;
+  for (let i = 0; i < 3; i += 1) {
+    const cp = getDatePartsInTimeZone(candidate, tz);
+    if (!cp) break;
+    const gotAsUtc = Date.UTC(cp.year, cp.month - 1, cp.day, cp.hour, cp.minute, cp.second, ms);
+    const diff = desiredUtcGuess - gotAsUtc;
+    if (diff === 0) break;
+    candidate += diff;
+  }
+  return candidate;
 }
 
 /**
@@ -206,61 +249,76 @@ export function formatBeijingDateTimeText(ts) {
 }
 
 /**
- * 格式化本地 HH:mm（非法时间戳返回空串）
+ * 格式化目标时区完整锚点：YYYY-MM-DD 周X HH:mm（默认 Asia/Shanghai）
  * @param {number | null | undefined} ts
+ * @param {string} [timeZone]
  * @returns {string}
  */
-export function formatClockHHMM(ts) {
-  const n = Number(ts);
-  if (!Number.isFinite(n) || n <= 0) return "";
-  const d = new Date(n);
-  if (Number.isNaN(d.getTime())) return "";
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+export function formatDateTimeTextInTimeZone(ts, timeZone = DEFAULT_APP_TIMEZONE) {
+  const p = getDatePartsInTimeZone(ts, timeZone);
+  if (!p) return "";
+  const mm = String(p.month).padStart(2, "0");
+  const dd = String(p.day).padStart(2, "0");
+  const hh = String(p.hour).padStart(2, "0");
+  const mi = String(p.minute).padStart(2, "0");
+  return `${p.year}-${mm}-${dd} ${p.weekday} ${hh}:${mi}`;
 }
 
 /**
- * 格式化本地 HH:mm:ss（秒级原始时间，避免取整位移）
+ * 格式化目标时区 HH:mm（默认 Asia/Shanghai；非法时间戳返回空串）
  * @param {number | null | undefined} ts
+ * @param {string} [timeZone]
  * @returns {string}
  */
-export function formatClockHHMMSS(ts) {
-  const n = Number(ts);
-  if (!Number.isFinite(n) || n <= 0) return "";
-  const d = new Date(n);
-  if (Number.isNaN(d.getTime())) return "";
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+export function formatClockHHMM(ts, timeZone = DEFAULT_APP_TIMEZONE) {
+  const p = getDatePartsInTimeZone(ts, timeZone);
+  if (!p) return "";
+  return `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
 }
 
 /**
- * 格式化本地 YYYY-MM-DD HH:mm:ss（秒级原始本地时间戳，供 history 直接返回）
+ * 格式化目标时区 HH:mm:ss（默认 Asia/Shanghai；秒级原始时间，避免取整位移）
  * @param {number | null | undefined} ts
+ * @param {string} [timeZone]
  * @returns {string}
  */
-export function formatLocalDateTimeSec(ts) {
-  const n = Number(ts);
-  if (!Number.isFinite(n) || n <= 0) return "";
-  const d = new Date(n);
-  if (Number.isNaN(d.getTime())) return "";
-  const yyyy = String(d.getFullYear());
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd} ${formatClockHHMMSS(n)}`;
+export function formatClockHHMMSS(ts, timeZone = DEFAULT_APP_TIMEZONE) {
+  const p = getDatePartsInTimeZone(ts, timeZone);
+  if (!p) return "";
+  return `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}:${String(p.second).padStart(2, "0")}`;
 }
 
 /**
- * 格式化本地 MM-DD HH:mm（供历史消息静态不可变锚点使用）
+ * 格式化目标时区 YYYY-MM-DD HH:mm:ss（默认 Asia/Shanghai；秒级原始时间戳，供 history 直接返回）
  * @param {number | null | undefined} ts
+ * @param {string} [timeZone]
  * @returns {string}
  */
-export function formatShortDateClock(ts) {
-  const n = Number(ts);
-  if (!Number.isFinite(n) || n <= 0) return "";
-  const d = new Date(n);
-  if (Number.isNaN(d.getTime())) return "";
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mi = String(d.getMinutes()).padStart(2, "0");
+export function formatLocalDateTimeSec(ts, timeZone = DEFAULT_APP_TIMEZONE) {
+  const p = getDatePartsInTimeZone(ts, timeZone);
+  if (!p) return "";
+  const yyyy = String(p.year);
+  const mm = String(p.month).padStart(2, "0");
+  const dd = String(p.day).padStart(2, "0");
+  const hh = String(p.hour).padStart(2, "0");
+  const mi = String(p.minute).padStart(2, "0");
+  const ss = String(p.second).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
+}
+
+/**
+ * 格式化目标时区 MM-DD HH:mm（默认 Asia/Shanghai；供历史消息静态不可变锚点与唤醒时间线使用）
+ * @param {number | null | undefined} ts
+ * @param {string} [timeZone]
+ * @returns {string}
+ */
+export function formatShortDateClock(ts, timeZone = DEFAULT_APP_TIMEZONE) {
+  const p = getDatePartsInTimeZone(ts, timeZone);
+  if (!p) return "";
+  const mm = String(p.month).padStart(2, "0");
+  const dd = String(p.day).padStart(2, "0");
+  const hh = String(p.hour).padStart(2, "0");
+  const mi = String(p.minute).padStart(2, "0");
   return `${mm}-${dd} ${hh}:${mi}`;
 }
 
@@ -307,20 +365,17 @@ export function formatDurationZh(diffMs, opts = {}) {
 }
 
 /**
- * 判断两个时间戳是否跨越了本地自然日
+ * 判断两个时间戳是否跨越了目标时区自然日（默认 Asia/Shanghai）
  * @param {number} prevMs
  * @param {number} currMs
+ * @param {string} [timeZone]
  * @returns {boolean}
  */
-export function isCrossDay(prevMs, currMs) {
-  const a = new Date(prevMs);
-  const b = new Date(currMs);
-  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return false;
-  return (
-    a.getFullYear() !== b.getFullYear() ||
-    a.getMonth() !== b.getMonth() ||
-    a.getDate() !== b.getDate()
-  );
+export function isCrossDay(prevMs, currMs, timeZone = DEFAULT_APP_TIMEZONE) {
+  const a = getDatePartsInTimeZone(prevMs, timeZone);
+  const b = getDatePartsInTimeZone(currMs, timeZone);
+  if (!a || !b) return false;
+  return a.year !== b.year || a.month !== b.month || a.day !== b.day;
 }
 
 /**
@@ -330,12 +385,14 @@ export function isCrossDay(prevMs, currMs) {
  * @param {number | null | undefined} prevMs
  * @param {number | null | undefined} currMs
  * @param {number} [thresholdMinutes]
+ * @param {string} [timeZone]
  * @returns {boolean}
  */
 export function shouldAttachHistoryTimeAnchor(
   prevMs,
   currMs,
-  thresholdMinutes = DEFAULT_HISTORY_ANCHOR_GAP_MINUTES
+  thresholdMinutes = DEFAULT_HISTORY_ANCHOR_GAP_MINUTES,
+  timeZone = DEFAULT_APP_TIMEZONE
 ) {
   const prev = Number(prevMs);
   const curr = Number(currMs);
@@ -346,7 +403,7 @@ export function shouldAttachHistoryTimeAnchor(
   if (diff < 0) return false;
   const gapMs = Math.max(1, Number(thresholdMinutes) || DEFAULT_HISTORY_ANCHOR_GAP_MINUTES) * MINUTE_MS;
   if (diff >= gapMs) return true;
-  return isCrossDay(prev, curr);
+  return isCrossDay(prev, curr, timeZone);
 }
 
 /**
@@ -381,16 +438,17 @@ function formatHistoryGapText(diffMs) {
  *
  * @param {number} prevMs
  * @param {number} currMs
+ * @param {string} [timeZone]
  * @returns {string}
  */
-export function formatHistoryTimeAnchor(prevMs, currMs) {
-  const stamp = formatShortDateClock(currMs);
+export function formatHistoryTimeAnchor(prevMs, currMs, timeZone = DEFAULT_APP_TIMEZONE) {
+  const stamp = formatShortDateClock(currMs, timeZone);
   if (!stamp) return "";
   const diff = Math.max(0, Number(currMs) - Number(prevMs));
   if (diff >= MINUTE_MS) {
     return `[${stamp} · 距上一条 ${formatHistoryGapText(diff)}]`;
   }
-  if (isCrossDay(prevMs, currMs)) {
+  if (isCrossDay(prevMs, currMs, timeZone)) {
     return `[${stamp} · 跨天]`;
   }
   return `[${stamp}]`;
@@ -399,7 +457,7 @@ export function formatHistoryTimeAnchor(prevMs, currMs) {
 /**
  * 格式化 Depth-2「当前时间」扩展行（复用现有行，不新增第三份时间）：
  * 必含 5 个字段且严格控制在 <= 80 字以内：
- * 1. 当前本地日期星期时间
+ * 1. 当前目标时区日期星期时间（默认 Asia/Shanghai）
  * 2. 距对方上条消息
  * 3. 本条前最近一次互动
  * 4. 距自己上次开口
@@ -417,21 +475,23 @@ export function formatHistoryTimeAnchor(prevMs, currMs) {
  *   nextWakeAt?: number | null,
  *   nextWakeSource?: 'self' | 'auto' | string | null,
  *   wakeEnabled?: boolean,
- *   deferredByInbound?: boolean
+ *   deferredByInbound?: boolean,
+ *   timeZone?: string
  * }} input
  * @returns {string}
  */
 export function formatDepth2ClockLine(input) {
   const nowMs = Number(input?.nowMs);
   if (!Number.isFinite(nowMs) || nowMs <= 0) return "";
-  const d = new Date(nowMs);
-  if (Number.isNaN(d.getTime())) return "";
+  const tz = String(input?.timeZone || "").trim() || DEFAULT_APP_TIMEZONE;
+  const p = getDatePartsInTimeZone(nowMs, tz);
+  if (!p) return "";
 
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  const weekday = SHORT_WEEKDAYS_ZH[d.getDay()] || "";
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mi = String(d.getMinutes()).padStart(2, "0");
+  const mm = String(p.month).padStart(2, "0");
+  const dd = String(p.day).padStart(2, "0");
+  const weekday = p.weekday || "";
+  const hh = String(p.hour).padStart(2, "0");
+  const mi = String(p.minute).padStart(2, "0");
 
   // 字段 1：当前时间
   const nowPart = `${mm}-${dd} ${weekday} ${hh}:${mi}`;
@@ -468,8 +528,8 @@ export function formatDepth2ClockLine(input) {
   const outcomeLabel = WAKE_OUTCOME_SHORT_ZH[outcomeKey] || "";
   let lastWakeSeg = "尚无醒来";
   if (isSkipOutcome) {
-    const actualWakeClock = formatClockHHMMSS(input.lastWakeAt);
-    const skipEventClock = formatClockHHMMSS(input.lastEventAt);
+    const actualWakeClock = formatClockHHMMSS(input.lastWakeAt, tz);
+    const skipEventClock = formatClockHHMMSS(input.lastEventAt, tz);
     const actualOutcomeKey = String(input.lastActualWakeOutcome || "").trim().toLowerCase();
     const actualOutcomeLabel =
       actualOutcomeKey &&
@@ -490,7 +550,7 @@ export function formatDepth2ClockLine(input) {
       lastWakeSeg = `上次${outcomeLabel}`;
     }
   } else {
-    const lastWakeClock = formatClockHHMM(input.lastWakeAt || input.lastEventAt);
+    const lastWakeClock = formatClockHHMM(input.lastWakeAt || input.lastEventAt, tz);
     lastWakeSeg = lastWakeClock
       ? `上次${lastWakeClock}${outcomeLabel}`
       : outcomeLabel
@@ -502,7 +562,7 @@ export function formatDepth2ClockLine(input) {
   if (input.wakeEnabled === false) {
     nextWakeSeg = "唤醒关";
   } else {
-    const nextClock = formatClockHHMM(input.nextWakeAt);
+    const nextClock = formatClockHHMM(input.nextWakeAt, tz);
     if (nextClock) {
       if (input.nextWakeSource === "self") {
         nextWakeSeg = `下次${nextClock}自排`;
@@ -528,7 +588,8 @@ export function formatDepth2ClockLine(input) {
  * @param {{
  *   nowMs: number,
  *   lastUserMsgAt?: number | null,
- *   lastWakeAt?: number | null
+ *   lastWakeAt?: number | null,
+ *   timeZone?: string
  * }} input
  * @returns {{
  *   currentTimeText: string,
@@ -540,14 +601,11 @@ export function formatDepth2ClockLine(input) {
  */
 export function formatWakeContextClockHint(input) {
   const nowMs = Number(input?.nowMs || Date.now());
-  const d = new Date(nowMs);
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  const weekday = SHORT_WEEKDAYS_ZH[d.getDay()] || "";
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mi = String(d.getMinutes()).padStart(2, "0");
-  const currentTimeText = `${yyyy}-${mm}-${dd} ${weekday} ${hh}:${mi}`;
+  const tz = String(input?.timeZone || "").trim() || DEFAULT_APP_TIMEZONE;
+  const p = getDatePartsInTimeZone(nowMs, tz);
+  const currentTimeText = p
+    ? `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")} ${p.weekday} ${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`
+    : "";
 
   const lastUserAt = Number(input?.lastUserMsgAt || 0);
   let sinceLastUserMsgText = "尚无对方发消息记录";
@@ -688,7 +746,7 @@ function extractSimpleClockAfterRelativeToken(text, dayToken = "") {
 }
 
 /**
- * 基于本地时区对 open_loop 文本做确定性、零大模型开销的相对时间语义截止计算：
+ * 基于目标时区（默认 Asia/Shanghai）对 open_loop 文本做确定性、零大模型开销的相对时间语义截止计算：
  * - 含「今晚/今夜」 -> 次日 04:00:00（若带明确钟点则取 min(次日04:00, 钟点+2h)）
  * - 含「今天/今日/今早」 -> 当天 23:59:59.999（若带明确钟点则取 min(当天23:59:59.999, 钟点+2h)）
  * - 含「明天/明日/明早/明晚」 -> created_at + 1 天 23:59:59.999（若带明确钟点则取 min(次日23:59:59.999, 钟点+2h)）
@@ -697,18 +755,24 @@ function extractSimpleClockAfterRelativeToken(text, dayToken = "") {
  *
  * @param {string} summary
  * @param {number} createdAtMs
+ * @param {string} [timeZone]
  * @returns {number | null}
  */
-export function computeOpenLoopSemanticExpiresAt(summary, createdAtMs) {
+export function computeOpenLoopSemanticExpiresAt(
+  summary,
+  createdAtMs,
+  timeZone = DEFAULT_APP_TIMEZONE
+) {
   const text = String(summary || "").trim();
   const baseMs = Number(createdAtMs);
   if (!text || !Number.isFinite(baseMs) || baseMs <= 0) return null;
 
-  const base = new Date(baseMs);
-  if (Number.isNaN(base.getTime())) return null;
-  const year = base.getFullYear();
-  const month = base.getMonth();
-  const day = base.getDate();
+  const tz = String(timeZone || "").trim() || DEFAULT_APP_TIMEZONE;
+  const p = getDatePartsInTimeZone(baseMs, tz);
+  if (!p) return null;
+  const year = p.year;
+  const month = p.month;
+  const day = p.day;
 
   const match = text.match(/(后天|明天|明日|明早|明晚|今晚|今夜|今天|今日|今早)/);
   if (!match) return null;
@@ -718,10 +782,19 @@ export function computeOpenLoopSemanticExpiresAt(summary, createdAtMs) {
   const clock = extractSimpleClockAfterRelativeToken(afterToken, token);
 
   if (token === "今晚" || token === "今夜") {
-    const nightCap = new Date(year, month, day + 1, 4, 0, 0, 0).getTime();
+    const nightCap = wallClockToUtcMs(year, month, day + 1, 4, 0, 0, 0, tz);
     if (clock) {
       const targetDay = clock.hour < 4 ? day + 1 : day;
-      const clockMs = new Date(year, month, targetDay, clock.hour, clock.minute, 0, 0).getTime();
+      const clockMs = wallClockToUtcMs(
+        year,
+        month,
+        targetDay,
+        clock.hour,
+        clock.minute,
+        0,
+        0,
+        tz
+      );
       return Math.min(nightCap, clockMs + OPEN_LOOP_CLOCK_GRACE_MS);
     }
     return nightCap;
@@ -734,17 +807,27 @@ export function computeOpenLoopSemanticExpiresAt(summary, createdAtMs) {
     dayOffset = 2;
   }
 
-  const endOfTargetDay = new Date(year, month, day + dayOffset, 23, 59, 59, 999).getTime();
+  const endOfTargetDay = wallClockToUtcMs(
+    year,
+    month,
+    day + dayOffset,
+    23,
+    59,
+    59,
+    999,
+    tz
+  );
   if (clock) {
-    const clockMs = new Date(
+    const clockMs = wallClockToUtcMs(
       year,
       month,
       day + dayOffset,
       clock.hour,
       clock.minute,
       0,
-      0
-    ).getTime();
+      0,
+      tz
+    );
     return Math.min(endOfTargetDay, clockMs + OPEN_LOOP_CLOCK_GRACE_MS);
   }
   return endOfTargetDay;
@@ -755,19 +838,21 @@ export function computeOpenLoopSemanticExpiresAt(summary, createdAtMs) {
  * @param {string} summary
  * @param {number} createdAtMs
  * @param {number} [ttlDays]
+ * @param {string} [timeZone]
  * @returns {number}
  */
 export function computeOpenLoopExpiresAt(
   summary,
   createdAtMs,
-  ttlDays = DEFAULT_OPEN_LOOP_TTL_DAYS
+  ttlDays = DEFAULT_OPEN_LOOP_TTL_DAYS,
+  timeZone = DEFAULT_APP_TIMEZONE
 ) {
   const safeTtlDays =
     Number.isFinite(Number(ttlDays)) && Number(ttlDays) > 0
       ? Number(ttlDays)
       : DEFAULT_OPEN_LOOP_TTL_DAYS;
   const ttlExpiresAt = createdAtMs + safeTtlDays * DAY_MS;
-  const semanticExpiresAt = computeOpenLoopSemanticExpiresAt(summary, createdAtMs);
+  const semanticExpiresAt = computeOpenLoopSemanticExpiresAt(summary, createdAtMs, timeZone);
   if (semanticExpiresAt !== null) {
     return Math.min(ttlExpiresAt, semanticExpiresAt);
   }

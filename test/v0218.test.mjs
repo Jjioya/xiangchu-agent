@@ -121,10 +121,10 @@ test("1. v0.2.18 P0: current-turn user message never receives history time ancho
   const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
   assert.match(pkg.version, /^\d+\.\d+\.\d+/);
 
-  const t0 = new Date(2026, 11, 18, 10, 7, 0).getTime();
-  const t1 = new Date(2026, 11, 18, 10, 24, 0).getTime(); // +17m
-  const t2 = new Date(2026, 11, 18, 10, 25, 0).getTime(); // +1m (<15m)
-  const turnNow = new Date(2026, 11, 18, 11, 10, 0).getTime(); // +45m current turn
+  const t0 = Date.parse("2026-12-18T10:07:00+08:00");
+  const t1 = Date.parse("2026-12-18T10:24:00+08:00"); // +17m
+  const t2 = Date.parse("2026-12-18T10:25:00+08:00"); // +1m (<15m)
+  const turnNow = Date.parse("2026-12-18T11:10:00+08:00"); // +45m current turn
 
   assert.equal(formatHistoryTimeAnchor(t0, t1), "[12-18 10:24 · 距上一条 17 分]");
 
@@ -163,10 +163,10 @@ test("1. v0.2.18 P0: current-turn user message never receives history time ancho
 });
 
 test("2. v0.2.18 clock line preserves both lastWakeAt (实醒) and lastEventAt (最近跳过) on cooldown_skip without truncation", () => {
-  const now = new Date(2026, 11, 18, 10, 10, 0).getTime();
-  const lastWakeAt = new Date(2026, 11, 18, 8, 0, 28).getTime();
-  const lastEventAt = new Date(2026, 11, 18, 10, 7, 25).getTime();
-  const nextWakeAt = new Date(2026, 11, 18, 10, 55, 0).getTime();
+  const now = Date.parse("2026-12-18T10:10:00+08:00");
+  const lastWakeAt = Date.parse("2026-12-18T08:00:28+08:00");
+  const lastEventAt = Date.parse("2026-12-18T10:07:25+08:00");
+  const nextWakeAt = Date.parse("2026-12-18T10:55:00+08:00");
 
   const line = formatDepth2ClockLine({
     nowMs: now,
@@ -195,8 +195,8 @@ test("2. v0.2.18 clock line preserves both lastWakeAt (实醒) and lastEventAt (
 test("3. v0.2.18 my_wake_schedule(history) outputs second-precision HH:MM:SS timestamps without preachy rounding reminders", async () => {
   const store = new SessionStore(":memory:");
   const runtimeCfg = makeRuntimeConfig();
-  const tWake = new Date(2026, 11, 18, 8, 0, 28).getTime();
-  const tSkip = new Date(2026, 11, 18, 10, 7, 25).getTime();
+  const tWake = Date.parse("2026-12-18T08:00:28+08:00");
+  const tSkip = Date.parse("2026-12-18T10:07:25+08:00");
   const llmRouter = new LlmRouter(() => runtimeCfg, {
     mockResponder: async () => ({
       content: JSON.stringify({
@@ -222,7 +222,7 @@ test("3. v0.2.18 my_wake_schedule(history) outputs second-precision HH:MM:SS tim
     assert.equal(tick1.decision, "SILENT");
 
     // 10:05:00 用户发消息 -> 10:07:25 触发 chat_collision_skip（距上次消息 < 10m）
-    worker.onUserMessage("u-hist-sec", new Date(2026, 11, 18, 10, 5, 0).getTime(), {
+    worker.onUserMessage("u-hist-sec", Date.parse("2026-12-18T10:05:00+08:00"), {
       userText: "早安",
     });
     const tick2 = await worker.tick(tSkip);

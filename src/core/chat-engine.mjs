@@ -937,6 +937,7 @@ export class ChatEngine {
       cdpStatus,
       bookCount,
       memoryStatus,
+      timeZone: currentRuntime?.wakeLoop?.timezone,
     });
   }
 
@@ -1477,6 +1478,7 @@ export class ChatEngine {
       if (lastUserMsgAt === 0 && priorWakeState?.last_msg_at) {
         lastUserMsgAt = Number(priorWakeState.last_msg_at || 0);
       }
+      const wakeTimeZone = currentRuntime.wakeLoop?.timezone;
       const wakeStatusNow = this.wakeLoop?.getWakeStatus?.(turnNow, sessionUserId) ?? null;
       const currentDateTime =
         formatDepth2ClockLine({
@@ -1494,7 +1496,8 @@ export class ChatEngine {
             wakeStatusNow !== null
               ? wakeStatusNow.enabled
               : currentRuntime.wakeLoop?.enabled === true,
-        }) || formatCurrentDateTimeAnchor(turnNow);
+          timeZone: wakeTimeZone,
+        }) || formatCurrentDateTimeAnchor(turnNow, wakeTimeZone);
       // 若上一刻来自后台 wakeLoop 真实活动，优先向主聊呈现真实活动状态（回答“在干嘛”如实读取）；
       // 无有效 presence_state 时明确为空，不再借用 latestWakeState.activity 冒充“此刻”
       const realActivity =
@@ -1563,6 +1566,7 @@ export class ChatEngine {
         },
         depthConfig: currentRuntime.depthInjection,
         stripHistoryThinking: currentRuntime.models.chat.stripHistoryThinking !== false,
+        timeZone: wakeTimeZone,
         ephemeralImages,
       });
 

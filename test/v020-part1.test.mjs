@@ -617,7 +617,7 @@ test("5. Inbound STT passes raw physical acoustic features without subjective em
 });
 
 test("6. Depth-2 injects current datetime anchor and strictly filters dropped open_loops & lingering_notes", () => {
-  const now = new Date(2026, 11, 17, 10, 35, 0).getTime(); // 2026-12-17 10:35 Thu
+  const now = Date.parse("2026-12-17T10:35:00+08:00"); // 2026-12-17 10:35 Thu
   const anchor = formatCurrentDateTimeAnchor(now);
   assert.equal(anchor, "2026年12月17日 星期四 10:35");
 

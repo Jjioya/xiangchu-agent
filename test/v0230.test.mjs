@@ -369,30 +369,30 @@ test("v0.2.30 (3): Pathway B reads bookmark excerpt natively via book-library.mj
 test("v0.2.30 (4): open_loops defaults to 5-day TTL and expires relative-time loops deterministically in local timezone", () => {
   assert.equal(DEFAULT_OPEN_LOOP_TTL_DAYS, 5);
 
-  const created1219 = new Date(2026, 11, 19, 10, 0, 0).getTime();
+  const created1219 = Date.parse("2026-12-19T10:00:00+08:00");
   const dayMs = 24 * 60 * 60 * 1000;
 
   // Semantic deadline helper checks
   const expTomorrowManual = computeOpenLoopSemanticExpiresAt("明天把手册收进 v0.2.20", created1219);
-  assert.equal(expTomorrowManual, new Date(2026, 11, 20, 23, 59, 59, 999).getTime());
+  assert.equal(expTomorrowManual, Date.parse("2026-12-20T23:59:59.999+08:00"));
 
   const expTomorrowClockZh = computeOpenLoopSemanticExpiresAt(
     "明天十六点四十六之后再说正事",
     created1219
   );
-  assert.equal(expTomorrowClockZh, new Date(2026, 11, 20, 18, 46, 0, 0).getTime());
+  assert.equal(expTomorrowClockZh, Date.parse("2026-12-20T18:46:00.000+08:00"));
 
   const expTomorrowClockAr = computeOpenLoopSemanticExpiresAt("明天 16:46 提醒我看邮件", created1219);
-  assert.equal(expTomorrowClockAr, new Date(2026, 11, 20, 18, 46, 0, 0).getTime());
+  assert.equal(expTomorrowClockAr, Date.parse("2026-12-20T18:46:00.000+08:00"));
 
   const expTonight = computeOpenLoopSemanticExpiresAt("今晚一起听完这章", created1219);
-  assert.equal(expTonight, new Date(2026, 11, 20, 4, 0, 0, 0).getTime());
+  assert.equal(expTonight, Date.parse("2026-12-20T04:00:00.000+08:00"));
 
   const expToday = computeOpenLoopSemanticExpiresAt("今天记得回电话", created1219);
-  assert.equal(expToday, new Date(2026, 11, 19, 23, 59, 59, 999).getTime());
+  assert.equal(expToday, Date.parse("2026-12-19T23:59:59.999+08:00"));
 
   const expDayAfter = computeOpenLoopSemanticExpiresAt("后天把快递寄出去", created1219);
-  assert.equal(expDayAfter, new Date(2026, 11, 21, 23, 59, 59, 999).getTime());
+  assert.equal(expDayAfter, Date.parse("2026-12-21T23:59:59.999+08:00"));
 
   const expPlain = computeOpenLoopSemanticExpiresAt("有空整理一下老照片", created1219);
   assert.equal(expPlain, null);
@@ -416,12 +416,12 @@ test("v0.2.30 (4): open_loops defaults to 5-day TTL and expires relative-time lo
       .run("loop_legacy_1219", "明天把旧版遗留待办清掉", created1219, created1219 + 14 * dayMs);
 
     // At 12-20 17:30: all 4 are still active (clock loop has +2h grace until 18:46)
-    const at1220_1730 = new Date(2026, 11, 20, 17, 30, 0).getTime();
+    const at1220_1730 = Date.parse("2026-12-20T17:30:00+08:00");
     const active1730 = store.listActiveOpenLoops(at1220_1730, 10);
     assert.equal(active1730.length, 4);
 
     // At 12-20 19:00: "明天十六点四十六之后再说正事" has expired; other 3 remain active
-    const at1220_1900 = new Date(2026, 11, 20, 19, 0, 0).getTime();
+    const at1220_1900 = Date.parse("2026-12-20T19:00:00+08:00");
     const active1900 = store.listActiveOpenLoops(at1220_1900, 10);
     assert.equal(
       active1900.some((x) => x.id === rClock.record.id),
@@ -437,7 +437,7 @@ test("v0.2.30 (4): open_loops defaults to 5-day TTL and expires relative-time lo
     );
 
     // At 12-21 00:05: both 12-19 "明天..." loops (new & legacy) are expired; plain loop stays active
-    const at1221_0005 = new Date(2026, 11, 21, 0, 5, 0).getTime();
+    const at1221_0005 = Date.parse("2026-12-21T00:05:00+08:00");
     const active1221 = store.listActiveOpenLoops(at1221_0005, 10);
     assert.deepEqual(
       active1221.map((x) => x.summary),

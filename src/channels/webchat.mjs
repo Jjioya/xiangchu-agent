@@ -839,6 +839,7 @@ export class WebChatChannel {
       new BookLibrary({
         store: opts.store,
         getBooksConfig: () => opts.chatEngine?.getRuntimeConfig?.()?.books,
+        getTimeZone: () => opts.chatEngine?.getRuntimeConfig?.()?.wakeLoop?.timezone,
         projectRoot: path.dirname(path.resolve(opts.tokenFile)),
         logger: opts.logger ?? console,
       });

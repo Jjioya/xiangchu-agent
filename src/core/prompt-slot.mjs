@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import { stripThinking } from "../llm/stream-guard.mjs";
 import {
+  DEFAULT_APP_TIMEZONE,
   formatHistoryTimeAnchor,
   getDatePartsInTimeZone,
   MAX_DEPTH2_CLOCK_LINE_CHARS,
@@ -45,23 +46,19 @@ export function formatAvailableStickersHint(
   return `可用表情包名：${uniqueNames.slice(0, cap).join("、")}（共 ${uniqueNames.length} 个，仅列前 ${cap} 个）`;
 }
 
-const WEEKDAY_NAMES_ZH = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
-
 /**
- * 格式化当前本地日期、星期与时间锚点（用于 Depth-2 注入，防止模型误判日期）
+ * 格式化当前目标时区日期、星期与时间锚点（默认 Asia/Shanghai，用于 Depth-2 注入，防止模型误判日期）
  * @param {number} nowMs
+ * @param {string} [timeZone]
  * @returns {string}
  */
-export function formatCurrentDateTimeAnchor(nowMs) {
-  const d = new Date(nowMs);
-  if (Number.isNaN(d.getTime())) return "";
-  const year = d.getFullYear();
-  const month = d.getMonth() + 1;
-  const day = d.getDate();
-  const weekday = WEEKDAY_NAMES_ZH[d.getDay()] || "";
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${year}年${month}月${day}日 ${weekday} ${hh}:${mm}`;
+export function formatCurrentDateTimeAnchor(nowMs, timeZone = DEFAULT_APP_TIMEZONE) {
+  const p = getDatePartsInTimeZone(nowMs, timeZone);
+  if (!p) return "";
+  const weekday = p.weekday ? p.weekday.replace(/^周/, "星期") : "";
+  const hh = String(p.hour).padStart(2, "0");
+  const mm = String(p.minute).padStart(2, "0");
+  return `${p.year}年${p.month}月${p.day}日 ${weekday} ${hh}:${mm}`;
 }
 
 /**
@@ -121,14 +118,15 @@ const WAKE_OUTCOME_LABELS_ZH = {
  *   wakeNote?: string,
  *   cdpStatus?: 'online' | 'offline' | 'disabled' | 'unknown',
  *   bookCount?: number,
- *   memoryStatus?: 'online' | 'offline' | 'disabled' | 'unknown'
+ *   memoryStatus?: 'online' | 'offline' | 'disabled' | 'unknown',
+ *   timeZone?: string
  * }} pulse
  * @returns {string}
  */
 export function formatSelfPulseHint(pulse) {
   if (!pulse || typeof pulse !== "object") return "";
   const fmtClock = (/** @type {number | undefined} */ ts) => {
-    const p = getDatePartsInTimeZone(ts, /** @type {any} */ (pulse).timeZone);
+    const p = getDatePartsInTimeZone(ts, pulse.timeZone);
     if (!p) return "";
     return `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
   };
@@ -576,7 +574,8 @@ export function formatDepth2Content(payload, config) {
  *   depthConfig: import('../types.mjs').DepthInjectionConfig,
  *   stripHistoryThinking?: boolean,
  *   ephemeralImages?: ReadonlyArray<import('../types.mjs').EphemeralImageInput>,
- *   historyAnchorGapMinutes?: number
+ *   historyAnchorGapMinutes?: number,
+ *   timeZone?: string
  * }} params
  * @returns {{
  *   messages: import('../types.mjs').PromptMessage[],
@@ -595,6 +594,7 @@ export function assemblePromptMessages(params) {
     stripHistoryThinking = true,
     ephemeralImages,
     historyAnchorGapMinutes = 15,
+    timeZone = DEFAULT_APP_TIMEZONE,
   } = params;
 
   /** @type {import('../types.mjs').PromptMessage[]} */
@@ -621,9 +621,9 @@ export function assemblePromptMessages(params) {
       !isCurrentTurnUser &&
       prevCreatedAt !== null &&
       currCreatedAt !== null &&
-      shouldAttachHistoryTimeAnchor(prevCreatedAt, currCreatedAt, historyAnchorGapMinutes)
+      shouldAttachHistoryTimeAnchor(prevCreatedAt, currCreatedAt, historyAnchorGapMinutes, timeZone)
     ) {
-      const anchor = formatHistoryTimeAnchor(prevCreatedAt, currCreatedAt);
+      const anchor = formatHistoryTimeAnchor(prevCreatedAt, currCreatedAt, timeZone);
       if (anchor && !content.startsWith(anchor)) {
         content = `${anchor}\n${content}`;
         attachedHistoryAnchors.push(anchor);

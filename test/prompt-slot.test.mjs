@@ -148,10 +148,10 @@ test("v0.2.17 sparse static history anchors: <15m skipped, >=15m & cross-day att
   const staticMessages = Object.freeze([
     Object.freeze({ role: /** @type {'system'} */ ("system"), content: "STATIC_CORE_LOCKED" }),
   ]);
-  const t0 = new Date(2026, 11, 17, 21, 40, 0).getTime();
+  const t0 = Date.parse("2026-12-17T21:40:00+08:00");
   const t1 = t0 + 5 * 60_000; // +5m (<15m, same day -> no anchor)
   const t2 = t1 + 15 * 60_000; // +15m (>=15m -> anchor)
-  const t3 = new Date(2026, 11, 18, 8, 54, 0).getTime(); // cross-day + ~11h -> anchor
+  const t3 = Date.parse("2026-12-18T08:54:00+08:00"); // cross-day + ~11h -> anchor
 
   const conv = [
     { role: /** @type {'user'} */ ("user"), content: "第一句", created_at: t0 },

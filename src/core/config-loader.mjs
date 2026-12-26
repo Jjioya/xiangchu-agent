@@ -668,6 +668,21 @@ export function validateRuntimeConfig(config) {
         max: 59,
         integer: true,
       });
+      if (w.timezone !== undefined) {
+        if (typeof w.timezone !== "string" || !w.timezone.trim()) {
+          errors.push("wakeLoop.timezone must be a non-empty IANA timezone string");
+        } else if (!hasUnresolvedEnvPlaceholder(w.timezone)) {
+          const tz = w.timezone.trim();
+          const isUtcPlus8Alias = tz === "UTC+8" || tz === "+08:00";
+          if (!isUtcPlus8Alias) {
+            try {
+              new Intl.DateTimeFormat("en-US", { timeZone: tz });
+            } catch {
+              errors.push(`wakeLoop.timezone must be a valid IANA timezone (got "${tz}")`);
+            }
+          }
+        }
+      }
     }
   }
 
@@ -986,6 +1001,7 @@ export function createDefaultRuntimeConfig() {
       quietStartHour: 0,
       quietEndHour: 8,
       quietWakeMinute: 0,
+      timezone: "Asia/Shanghai",
       lateNightHintStartHour: 22,
       lateNightHintStartMinute: 30,
       watchdogGraceMinutes: 10,

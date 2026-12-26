@@ -38,7 +38,7 @@ test("clock: formatDurationZh renders plain Chinese elapsed durations accurately
 });
 
 test("clock: sparse history anchor threshold enforces >= 15 min or cross-day and stays immutable", () => {
-  const base = new Date(2026, 11, 18, 8, 40, 0).getTime();
+  const base = Date.parse("2026-12-18T08:40:00+08:00");
   // < 15 分钟同日不加
   assert.equal(shouldAttachHistoryTimeAnchor(base, base + 14 * MINUTE_MS), false);
   assert.equal(shouldAttachHistoryTimeAnchor(base, base + 14 * MINUTE_MS + 59 * 1000), false);
@@ -47,8 +47,8 @@ test("clock: sparse history anchor threshold enforces >= 15 min or cross-day and
   assert.equal(shouldAttachHistoryTimeAnchor(base, base + 11 * HOUR_MS), true);
 
   // 跨天即使间隔 2 分钟也加
-  const beforeMidnight = new Date(2026, 11, 17, 23, 59, 0).getTime();
-  const afterMidnight = new Date(2026, 11, 18, 0, 1, 0).getTime();
+  const beforeMidnight = Date.parse("2026-12-17T23:59:00+08:00");
+  const afterMidnight = Date.parse("2026-12-18T00:01:00+08:00");
   assert.equal(isCrossDay(beforeMidnight, afterMidnight), true);
   assert.equal(shouldAttachHistoryTimeAnchor(beforeMidnight, afterMidnight), true);
 
@@ -62,7 +62,7 @@ test("clock: formatDepth2ClockLine includes 5 fields, stays <= 80 chars, and mat
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xc-clock-test-"));
   const store = new SessionStore(path.join(tmpDir, "agent.sqlite"));
   try {
-    const now = new Date(2026, 11, 18, 10, 0, 0).getTime();
+    const now = Date.parse("2026-12-18T10:00:00+08:00");
     const wakeLoop = new WakeLoopWorker({
       store,
       llmRouter: /** @type {any} */ ({
@@ -133,7 +133,7 @@ test("clock: formatDepth2ClockLine includes 5 fields, stays <= 80 chars, and mat
 });
 
 test("clock & wake-loop: wake context injects elapsed time + anti-assumption boundary and 2h cooldown fragment expires cleanly", async () => {
-  const now = new Date(2026, 11, 18, 14, 0, 0).getTime();
+  const now = Date.parse("2026-12-18T14:00:00+08:00");
   const lastUserMsgAt = now - 3 * HOUR_MS;
   const clockHint = formatWakeContextClockHint({
     nowMs: now,
