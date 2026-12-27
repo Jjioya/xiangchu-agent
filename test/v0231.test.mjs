@@ -594,7 +594,7 @@ test("4. Book cue dedupes repeated title (《示例小说》示例小说) & STT 
     fetchImpl: /** @type {any} */ (async () =>
       new Response(
         JSON.stringify({
-          result: [{ raw_text: "<|zh|><|NEUTRAL|><|Sigh|><|Speech|>知下早点休息" }],
+          result: [{ raw_text: "<|zh|><|NEUTRAL|><|Breath|><|Speech|>知下早点休息" }],
         }),
         { status: 200, headers: { "Content-Type": "application/json" } }
       )),
@@ -608,7 +608,7 @@ test("4. Book cue dedupes repeated title (《示例小说》示例小说) & STT 
   if (sttRes.ok) {
     assert.equal(sttRes.text, "助手早点休息");
     assert.match(sttRes.acousticNote, /时长 2s/);
-    assert.match(sttRes.acousticNote, /声学事件：叹气声/);
+    assert.match(sttRes.acousticNote, /声学事件：换气\/停顿/);
   }
 });
 

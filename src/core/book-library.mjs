@@ -20,6 +20,108 @@ const TXT_CHAPTER_HEADING_RE =
   /^\s*(?:第[零一二三四五六七八九十百千万两\d]{1,9}[章节回卷集部篇]|Chapter\s+\d+|CHAPTER\s+\d+|序章|序言|楔子|引子|前言|尾声|番外|后记)(?:[\s:：·—\-.、].{0,60})?$/i;
 
 /**
+ * 去除书名/章节名外层常见书名号、中英文弯直引号以及末尾括号作者后缀
+ * @param {string} text
+ * @returns {string}
+ */
+function stripBookTitleWrappers(text) {
+  let cur = String(text || "").trim();
+  const wrapperPairs = [
+    ["《", "》"],
+    ["「", "」"],
+    ["『", "』"],
+    ["【", "】"],
+    ["“", "”"],
+    ["‘", "’"],
+    ['"', '"'],
+    ["'", "'"],
+  ];
+  for (let i = 0; i < 6; i += 1) {
+    const before = cur;
+    for (const [open, close] of wrapperPairs) {
+      if (cur.startsWith(open) && cur.endsWith(close) && cur.length > open.length + close.length) {
+        cur = cur.slice(open.length, cur.length - close.length).trim();
+      }
+    }
+    cur = cur.replace(/(?:\s*[（(][^()（）]{1,40}[）)])+\s*$/u, "").trim();
+    if (cur === before) break;
+  }
+  return cur;
+}
+
+/**
+ * 规范化书名/章节名用于等值比较（包含中文弯引号“”‘’、书名号与常见括号作者后缀）
+ * @param {string} text
+ * @returns {string}
+ */
+function normalizeBookTitleForCompare(text) {
+  return stripBookTitleWrappers(text)
+    .replace(/[《》「」『』【】“”‘’"'\s]+/gu, "")
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * 去重章节标题中的重复书名：
+ * 1. 若章节名与书名等价（忽略外层书名号/中英文弯直引号与常见末尾括号作者后缀），返回空串；
+ * 2. 若章节名以书名开头并紧接闭引号/书名号或常见分隔符，剥离重复书名前缀，保留真正章节名。
+ *
+ * @param {string} bookTitle
+ * @param {string} chapterTitle
+ * @returns {string}
+ */
+export function dedupeBookChapterTitle(bookTitle, chapterTitle) {
+  const rawChapter = String(chapterTitle || "").trim();
+  if (!rawChapter) return "";
+  const rawBook = String(bookTitle || "").trim();
+  if (!rawBook) return rawChapter;
+
+  const normBook = normalizeBookTitleForCompare(rawBook);
+  const normChapter = normalizeBookTitleForCompare(rawChapter);
+  if (normBook && normChapter === normBook) {
+    return "";
+  }
+
+  const strippedBook = stripBookTitleWrappers(rawBook);
+  const candidates = Array.from(
+    new Set([rawBook, strippedBook].map((s) => s.trim()).filter(Boolean))
+  ).sort((a, b) => b.length - a.length);
+
+  let working = rawChapter;
+  const openRe = /^[《「『【“‘"'\s]+/u;
+  const hadLeadingWrapper = /^[《「『【“‘"']/u.test(working);
+  working = working.replace(openRe, "");
+
+  for (const cand of candidates) {
+    if (working.length < cand.length) continue;
+    if (working.slice(0, cand.length).toLowerCase() !== cand.toLowerCase()) continue;
+
+    let rest = working.slice(cand.length);
+    const closeMatch = rest.match(/^[》」』】”’"']+/u);
+    if (closeMatch) {
+      rest = rest.slice(closeMatch[0].length);
+    }
+    // 兼容书名后紧跟括号作者后缀，如「《三体》（刘慈欣） - 第一章」
+    rest = rest.replace(/^(?:\s*[（(][^()（）]{1,40}[）)])+/u, "");
+
+    if (!rest.trim()) {
+      return "";
+    }
+    const sepMatch = rest.match(/^[\s:：·•・—\-–－_|/、，,]+/u);
+    if (sepMatch) {
+      const cleaned = rest.slice(sepMatch[0].length).trim();
+      return cleaned && normalizeBookTitleForCompare(cleaned) !== normBook ? cleaned : "";
+    }
+    if (closeMatch || hadLeadingWrapper) {
+      const cleaned = rest.trim();
+      return cleaned && normalizeBookTitleForCompare(cleaned) !== normBook ? cleaned : "";
+    }
+  }
+
+  return rawChapter;
+}
+
+/**
  * 计算 Buffer 的 SHA-256 哈希（用于电子书严格内容去重）
  * @param {Buffer} buf
  * @returns {string}
@@ -1100,18 +1202,7 @@ export class BookLibrary {
           : `${sliced.trim()}…`;
     }
 
-    const rawChapterTitle = String(chapter?.title || "").trim();
-    const normalizeBookLabel = (/** @type {string} */ s) =>
-      String(s || "")
-        .replace(/[《》「」『』【】""''\s]+/g, "")
-        .trim()
-        .toLowerCase();
-    const normBookTitle = normalizeBookLabel(book.title);
-    const normChapterTitle = normalizeBookLabel(rawChapterTitle);
-    const chapterTitle =
-      rawChapterTitle && (!normBookTitle || normChapterTitle !== normBookTitle)
-        ? rawChapterTitle
-        : "";
+    const chapterTitle = dedupeBookChapterTitle(book.title, chapter?.title || "");
 
     return {
       ok: true,

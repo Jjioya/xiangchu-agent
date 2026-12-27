@@ -2,6 +2,19 @@
 
 All notable changes to `xiangchu-agent` will be documented in this file.
 
+## [v0.1.4] - 2026-12-27
+
+### Fixed
+- **Wake-loop `presence.json` reading & tool-loop detail preservation (`src/worker/wake-loop.mjs`)**:
+  - Fixed `filePresence` always reading `null` when `PrivateWorkspace.readPresenceFile()` returns a bare presence object, while keeping compatibility with `{ ok, payload }` return shapes.
+  - Tracked the last successful `update_presence_status` tool call (`toolPresenceUpdate = { activity, detail }`) within the wake tool loop, ordered `nextActivity` as `rawActivity || toolPresenceUpdate?.activity || state.activity`, and preserved `toolPresenceUpdate.detail` (in both `presence_state` and `presence.json`) when `!rawActivity` or the activity did not change.
+- **STT acoustic event mapping & dead duration cleanup (`src/audio/stt-pipeline.mjs`)**:
+  - Removed the always-empty `payloadDuration` lookup in `SenseVoiceSttPipeline.transcribe()` while preserving `payload.raw_text` -> `text` extraction compatibility and completing the `acousticFeatures: string[]` JSDoc return field.
+  - Replaced unsupported `SIGH` event mapping with `SING: "哼唱/歌声"` in `RAW_EVENT_LABEL_MAP` and `KNOWN_EVENT_TAGS`.
+- **Book chapter title deduplication (`src/core/book-library.mjs`, `src/worker/wake-loop.mjs`)**:
+  - Added `dedupeBookChapterTitle()` handling Chinese curly quotes (`“”‘’`), outer book marks/quotes, trailing parenthesized author suffixes, and immediately-following book title prefixes.
+  - Wired `dedupeBookChapterTitle()` into `BookLibrary.peekBookmarkExcerpt()` and `WakeLoop` `read_book_passage` header formatting to prevent duplicate book titles.
+
 ## [v0.1.3] - 2026-12-26
 
 ### Fixed

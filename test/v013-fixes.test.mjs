@@ -151,7 +151,7 @@ test("v0.1.3 (1): clock Asia/Urumqi IANA UTC+6 + DST spring-forward gap & fall-b
 
 test("v0.1.3 (2): config-loader unset ${VAR} timezone fallback + formatMemoryOverviewHint explicit timezone", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "0.1.3");
+  assert.match(pkg.version, /^\d+\.\d+\.\d+/);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xc-v013-cfg-"));
   try {

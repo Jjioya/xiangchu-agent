@@ -733,7 +733,7 @@ test("v0.3.7 (6): stt-pipeline.mjs removes dead empty-shell acoustic branches an
     fetchImpl: /** @type {any} */ (async () =>
       new Response(
         JSON.stringify({
-          raw_text: "<|zh|><|NEUTRAL|><|Sigh|><|Speech|>好累呀",
+          raw_text: "<|zh|><|NEUTRAL|><|Breath|><|Speech|>好累呀",
           prosody: { pitch_variation: "fake", stress: "fake", pauses: "fake" },
         }),
         { status: 200, headers: { "Content-Type": "application/json" } }
@@ -748,7 +748,7 @@ test("v0.3.7 (6): stt-pipeline.mjs removes dead empty-shell acoustic branches an
   assert.equal(res.ok, true);
   if (res.ok) {
     assert.equal(res.text, "好累呀");
-    assert.ok(res.acousticFeatures.some((f) => f.includes("声学事件：叹气声")));
+    assert.ok(res.acousticFeatures.some((f) => f.includes("声学事件：换气/停顿")));
     assert.equal(res.acousticFeatures.some((f) => f.includes("音高波动") || f.includes("重音") || f.includes("停顿：")), false);
   }
 });

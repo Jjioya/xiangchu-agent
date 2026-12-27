@@ -49,23 +49,23 @@ test("parseSenseVoiceOutput strips control tags and maps emotions & paralinguist
   assert.equal(laugh.text, "哈哈这也太好笑了吧");
   assert.equal(laugh.acousticNote, "[语音声学特征：声学事件：笑声]");
 
-  // Sigh only -> objective acoustic event label (no subjective "略显疲惫")
-  const sigh = parseSenseVoiceOutput(
-    "<|zh|><|EMO_UNKNOWN|><|Sigh|><|Speech|>终于下班了，好累呀"
+  // Breath only -> objective acoustic event label (no subjective "略显疲惫")
+  const breath = parseSenseVoiceOutput(
+    "<|zh|><|EMO_UNKNOWN|><|Breath|><|Speech|>终于下班了，好累呀"
   );
-  assert.equal(sigh.text, "终于下班了，好累呀");
-  assert.match(sigh.acousticNote, /叹气声/);
-  assert.equal(sigh.acousticNote.includes("略显疲惫"), false);
+  assert.equal(breath.text, "终于下班了，好累呀");
+  assert.match(breath.acousticNote, /换气\/停顿/);
+  assert.equal(breath.acousticNote.includes("略显疲惫"), false);
 
   // Raw SenseVoice tag + paralinguistic event combined (no subjective "有些低落")
-  const sadSigh = parseSenseVoiceOutput(
-    "<|zh|><|SAD|><|Sigh|><|Speech|><|woitn|>今天项目又延期了"
+  const sadCry = parseSenseVoiceOutput(
+    "<|zh|><|SAD|><|Cry|><|Speech|><|woitn|>今天项目又延期了"
   );
-  assert.equal(sadSigh.text, "今天项目又延期了");
-  assert.equal(sadSigh.emotion, "SAD");
-  assert.ok(sadSigh.events.includes("SIGH"));
-  assert.equal(sadSigh.acousticNote, "[语音声学特征：声学事件：叹气声；SenseVoice原始标签：SAD]");
-  assert.equal(sadSigh.acousticNote.includes("有些低落"), false);
+  assert.equal(sadCry.text, "今天项目又延期了");
+  assert.equal(sadCry.emotion, "SAD");
+  assert.ok(sadCry.events.includes("CRY"));
+  assert.equal(sadCry.acousticNote, "[语音声学特征：声学事件：哭腔/抽泣；SenseVoice原始标签：SAD]");
+  assert.equal(sadCry.acousticNote.includes("有些低落"), false);
 
   // All other raw tags passed objectively without subjective Chinese emotion verdicts
   assert.equal(

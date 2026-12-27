@@ -11,6 +11,7 @@ import {
 } from "../llm/stream-guard.mjs";
 import { detectAndStripRawToolPayload } from "../butler/butler-runner.mjs";
 import { isForbiddenPresenceText } from "../core/private-workspace.mjs";
+import { dedupeBookChapterTitle } from "../core/book-library.mjs";
 import {
   sanitizeLogText,
   formatStructuredLog,
@@ -2802,10 +2803,11 @@ export class WakeLoopWorker {
       );
       return false;
     }
+    const cleanDetail = String(detail || "").trim();
     this.store.upsertPresenceState({
       user_id: userId,
       activity: cleanActivity,
-      detail,
+      detail: cleanDetail,
       source,
       updated_at: now,
     });
@@ -2821,7 +2823,8 @@ export class WakeLoopWorker {
         try {
           const writeRes = this.privateWorkspace.writePresenceFile({
             activity: cleanActivity,
-            detail,
+            note: cleanDetail,
+            detail: cleanDetail,
             source,
             updatedAt: now,
           });
@@ -3884,7 +3887,14 @@ export class WakeLoopWorker {
           }
         );
         if (!readRes.ok) return { ok: false, content: readRes.error || "读取书库正文失败。" };
-        const header = `[读书 | 《${readRes.book.title}》第 ${readRes.chapterIndex + 1} 章 ${readRes.chapterTitle || ""} · 第 ${readRes.startParagraphIndex + 1} 段起${readRes.bookmarkAdvanced ? "（书签已推进）" : ""}]`;
+        const dedupedChapterTitle = dedupeBookChapterTitle(
+          readRes.book.title,
+          readRes.chapterTitle || ""
+        );
+        const chapterLabel = dedupedChapterTitle
+          ? `第 ${readRes.chapterIndex + 1} 章 ${dedupedChapterTitle}`
+          : `第 ${readRes.chapterIndex + 1} 章`;
+        const header = `[读书 | 《${readRes.book.title}》${chapterLabel} · 第 ${readRes.startParagraphIndex + 1} 段起${readRes.bookmarkAdvanced ? "（书签已推进）" : ""}]`;
         return {
           ok: true,
           content: truncateWakeToolText(
@@ -4132,18 +4142,24 @@ export class WakeLoopWorker {
             updatedAt: ctx.now,
           });
           if (!res.ok) return { ok: false, content: `写入被拒绝：${res.error}` };
+          const updatedActivity = String(res.payload?.activity || activity).trim();
+          const updatedDetail = String(res.payload?.note ?? res.payload?.detail ?? note ?? "").trim();
           if (this.store && typeof this.store.upsertPresenceState === "function") {
             this.store.upsertPresenceState({
               user_id: ctx.userId,
-              activity: res.payload.activity,
-              detail: res.payload.note || "",
+              activity: updatedActivity,
+              detail: updatedDetail,
               source: "wake_loop",
               updated_at: ctx.now,
             });
           }
           return {
             ok: true,
-            content: `已更新「presence.json」：${res.payload.activity}${res.payload.note ? `（${res.payload.note}）` : ""}。`,
+            content: `已更新「presence.json」：${updatedActivity}${updatedDetail ? `（${updatedDetail}）` : ""}。`,
+            presenceUpdate: {
+              activity: updatedActivity,
+              detail: updatedDetail,
+            },
           };
         }
       }
@@ -4768,7 +4784,14 @@ export class WakeLoopWorker {
       this.privateWorkspace && typeof this.privateWorkspace.readPresenceFile === "function"
         ? this.privateWorkspace.readPresenceFile()
         : null;
-    const filePresence = presenceFileRes?.ok ? presenceFileRes.payload : null;
+    const filePresence =
+      presenceFileRes && typeof presenceFileRes === "object"
+        ? "ok" in presenceFileRes
+          ? presenceFileRes.ok
+            ? presenceFileRes.payload ?? null
+            : null
+          : presenceFileRes
+        : null;
     const effectivePresenceActivity =
       filePresence?.activity || currentPresence?.activity || "";
     const effectivePresenceDetail =
@@ -4854,6 +4877,8 @@ export class WakeLoopWorker {
       const wakeTemperature = resolveWakeTemperature(cfg.temperature);
       /** @type {Map<string, number>} */
       const toolCallCounts = new Map();
+      /** @type {{ activity: string, detail: string } | null} */
+      let toolPresenceUpdate = null;
       let toolRoundsUsed = 0;
       let parsed = null;
       let inferenceError = "";
@@ -4938,6 +4963,14 @@ export class WakeLoopWorker {
                   userId: activeUserId,
                   now,
                 });
+            if (
+              tc.name === "update_presence_status" &&
+              execRes.ok &&
+              execRes.presenceUpdate &&
+              execRes.presenceUpdate.activity
+            ) {
+              toolPresenceUpdate = execRes.presenceUpdate;
+            }
             conversation.push({
               role: "tool",
               tool_call_id: tc.id,
@@ -5015,6 +5048,10 @@ export class WakeLoopWorker {
       const hasValidRawActivity = Boolean(
         rawActivity && !isForbiddenPresenceActivity(rawActivity)
       );
+      const toolActivity = String(toolPresenceUpdate?.activity || "").trim();
+      const hasValidToolActivity = Boolean(
+        toolActivity && !isForbiddenPresenceActivity(toolActivity)
+      );
       const chatPresenceTimeoutMs = Math.max(1, activeChatSkipMin || DEFAULT_ACTIVE_CHAT_SKIP_MINUTES) * MINUTE_MS;
       const isStaleChatActivity =
         state.activity === "正在和对方聊天" &&
@@ -5022,12 +5059,14 @@ export class WakeLoopWorker {
       const isWakeFailure = Boolean(inferenceError || !parsed);
       const nextActivity = hasValidRawActivity
         ? rawActivity
-        : !isWakeFailure &&
-            !isStaleChatActivity &&
-            state.activity &&
-            !isForbiddenPresenceActivity(state.activity)
-          ? state.activity
-          : "";
+        : hasValidToolActivity
+          ? toolActivity
+          : !isWakeFailure &&
+              !isStaleChatActivity &&
+              state.activity &&
+              !isForbiddenPresenceActivity(state.activity)
+            ? state.activity
+            : "";
       const compactEventActivity = sanitizeLogText(
         nextActivity || (hasValidRawActivity ? rawActivity : ""),
         MAX_WAKE_EVENT_ACTIVITY_CHARS
@@ -5214,10 +5253,15 @@ export class WakeLoopWorker {
 
       // 每次真实唤醒均写入真实 presence_state 与 last_wake_at（严禁写入「在发呆」等敷衍空话）
       // 报错/解析失败且无本次新 activity 时，严禁沿用旧标签（尤其不把过期的「正在和对方聊天」改写为 wake_loop）
+      const preservedToolDetail =
+        toolPresenceUpdate &&
+        (!rawActivity || rawActivity === toolPresenceUpdate.activity)
+          ? toolPresenceUpdate.detail
+          : "";
       if (rawActivity) {
-        this._syncPresence(activeUserId, rawActivity, "wake_loop", now);
-      } else if (!isWakeFailure && nextActivity) {
-        this._syncPresence(activeUserId, nextActivity, "wake_loop", now);
+        this._syncPresence(activeUserId, rawActivity, "wake_loop", now, preservedToolDetail);
+      } else if ((hasValidToolActivity || !isWakeFailure) && nextActivity) {
+        this._syncPresence(activeUserId, nextActivity, "wake_loop", now, preservedToolDetail);
       } else if (isWakeFailure && isStaleChatActivity) {
         const curPresence = this.store.getPresenceState(activeUserId);
         if (curPresence?.activity === "正在和对方聊天") {

@@ -638,7 +638,7 @@ test("WebChat /api/audio/in enforces Bearer auth (401), 10MB/size limit (413), f
           result: [
             {
               key: "voice",
-              raw_text: "<|zh|><|EMO_UNKNOWN|><|Sigh|><|Speech|>刚加班回家",
+              raw_text: "<|zh|><|EMO_UNKNOWN|><|Breath|><|Speech|>刚加班回家",
             },
           ],
         }),
@@ -774,14 +774,14 @@ test("WebChat /api/audio/in enforces Bearer auth (401), 10MB/size limit (413), f
     const okData = /** @type {any} */ (await okRes.json());
     assert.equal(okData.status, "handled");
     assert.equal(okData.transcript, "刚加班回家");
-    assert.match(okData.acousticNote, /叹气声/);
+    assert.match(okData.acousticNote, /换气\/停顿/);
     assert.equal(okData.action.text, "听起来你今天挺累的，早点歇着吧。");
 
     // Current-turn LLM prompt includes acousticNote + clean transcript
     assert.equal(capturedPrompts.length, 1);
     const lastUserMsg = capturedPrompts[0][capturedPrompts[0].length - 1];
     assert.equal(lastUserMsg.role, "user");
-    assert.match(String(lastUserMsg.content), /\[语音声学特征：.*叹气声.*\]/);
+    assert.match(String(lastUserMsg.content), /\[语音声学特征：.*换气\/停顿.*\]/);
     assert.match(String(lastUserMsg.content), /刚加班回家/);
 
     // SQLite stores clean transcript without raw SenseVoice tags
@@ -807,7 +807,7 @@ test("WebChat /api/audio/in enforces Bearer auth (401), 10MB/size limit (413), f
       .map((line) => JSON.parse(line.slice(5).trim()));
     const transcriptEv = sseEvents.find((e) => e.type === "transcript");
     assert.equal(transcriptEv?.text, "刚加班回家");
-    assert.match(transcriptEv?.acousticNote || "", /叹气声/);
+    assert.match(transcriptEv?.acousticNote || "", /换气\/停顿/);
     const doneEv = sseEvents.find((e) => e.type === "done");
     assert.equal(doneEv?.status, "handled");
 

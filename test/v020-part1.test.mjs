@@ -575,13 +575,13 @@ test("4. ButlerRunner splits short vs long-document limits/timeouts and clamps o
 });
 
 test("5. Inbound STT passes raw physical acoustic features without subjective emotion labeling", async () => {
-  const parsed = parseSenseVoiceOutput("<|zh|><|SAD|><|Sigh|><|Speech|>今天有点晚了", {
+  const parsed = parseSenseVoiceOutput("<|zh|><|SAD|><|Breath|><|Speech|>今天有点晚了", {
     durationSec: 2.5,
   });
   assert.equal(parsed.text, "今天有点晚了");
   assert.match(parsed.acousticNote, /时长 2\.5s/);
   assert.match(parsed.acousticNote, /语速约 2\.4 字\/秒/);
-  assert.match(parsed.acousticNote, /声学事件：叹气声/);
+  assert.match(parsed.acousticNote, /声学事件：换气\/停顿/);
   assert.match(parsed.acousticNote, /SenseVoice原始标签：SAD/);
   // Must NOT inject subjective Chinese emotion verdicts
   assert.equal(parsed.acousticNote.includes("有些低落"), false);

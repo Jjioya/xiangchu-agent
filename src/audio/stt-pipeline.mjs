@@ -65,7 +65,7 @@ const EMOTION_TAGS = new Set([
  */
 const RAW_EVENT_LABEL_MAP = Object.freeze({
   LAUGHTER: "笑声",
-  SIGH: "叹气声",
+  SING: "哼唱/歌声",
   CRY: "哭腔/抽泣",
   COUGH: "咳嗽声",
   SNEEZE: "喷嚏声",
@@ -83,7 +83,7 @@ const KNOWN_EVENT_TAGS = new Set([
   "SNEEZE",
   "BREATH",
   "COUGH",
-  "SIGH",
+  "SING",
 ]);
 
 /**
@@ -751,7 +751,7 @@ export function buildObjectiveAcousticNote(input) {
 /**
  * 解析 SenseVoiceSmall 原始识别输出：
  * 1. 剥离所有 `<|...|>` 控制标签，得到干净转写文本；
- * 2. 提取语言、原始声学标签与客观副语言声学事件（Laughter/Sigh/Cry/Breath/Cough 等）；
+ * 2. 提取语言、原始声学标签与客观副语言声学事件（Laughter/Sing/Cry/Breath/Cough 等）；
  * 3. 仅输出客观物理声学特征与原始事件标签，严禁上游替主聊模型做主观情绪定性。
  *
  * @param {string} rawText
@@ -937,6 +937,7 @@ export class SenseVoiceSttPipeline {
    *   text: string,
    *   rawText: string,
    *   acousticNote: string,
+   *   acousticFeatures: string[],
    *   language: string | null,
    *   emotion: string | null,
    *   events: string[],
@@ -1086,19 +1087,11 @@ export class SenseVoiceSttPipeline {
         };
       }
 
-      const payloadDuration =
-        normalizeDurationSec(payload?.durationSec ?? payload?.duration_sec ?? payload?.duration) ??
-        normalizeDurationSec(
-          payload?.result?.[0]?.durationSec ??
-            payload?.result?.[0]?.duration_sec ??
-            payload?.result?.[0]?.duration
-        );
       const detectedExt =
         path.extname(fileName) || detectAudioMimeFromMagicBytes(audioBuf)?.ext || ".webm";
       const durationSec =
         normalizeDurationSec(opts.durationSec) ??
         normalizeDurationSec(opts.durationMs, { isMs: true }) ??
-        payloadDuration ??
         (await detectAudioDurationSec(audioBuf, {
           mimeType,
           ext: detectedExt,
