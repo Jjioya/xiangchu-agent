@@ -5,6 +5,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const ENV_PLACEHOLDER_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
+const PURE_ENV_PLACEHOLDER_RE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+const DEFAULT_WAKE_TIMEZONE = "Asia/Shanghai";
 
 /**
  * 轻量 .env 文件加载器（不覆盖进程已存在的环境变量）
@@ -1122,14 +1124,37 @@ export function loadRuntimeConfig(filePath, options = {}) {
     parsed = JSON.parse(rawText);
   }
 
+  const env = options.env ?? process.env;
+
+  // 若 wakeLoop.timezone 配置原文为 "${VAR_NAME}" 且对应环境变量未设置，
+  // 直接平滑回落为 "Asia/Shanghai"，避免先展开成 "" 再误触发非空校验失败；
+  // 显式传入字面空串 "" 仍保留原样以触发校验报错。
+  if (isPlainObject(parsed) && isPlainObject(parsed.wakeLoop)) {
+    const rawTz = parsed.wakeLoop.timezone;
+    if (typeof rawTz === "string") {
+      const match = rawTz.trim().match(PURE_ENV_PLACEHOLDER_RE);
+      if (match && env[match[1]] === undefined) {
+        parsed.wakeLoop.timezone = DEFAULT_WAKE_TIMEZONE;
+      }
+    }
+  }
+
   const { value, missingVars } = interpolateEnvVars(
     parsed,
-    options.env ?? process.env,
+    env,
     {
       strict: options.strict,
       requiredPaths: options.requiredPaths,
     }
   );
+
+  if (isPlainObject(value) && isPlainObject(value.wakeLoop)) {
+    if (value.wakeLoop.timezone === undefined) {
+      value.wakeLoop.timezone = DEFAULT_WAKE_TIMEZONE;
+    } else if (typeof value.wakeLoop.timezone === "string" && value.wakeLoop.timezone.trim()) {
+      value.wakeLoop.timezone = value.wakeLoop.timezone.trim();
+    }
+  }
   if (!options.skipValidation) {
     const check = validateRuntimeConfig(value);
     if (!check.ok) {

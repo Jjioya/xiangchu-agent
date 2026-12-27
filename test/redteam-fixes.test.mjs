@@ -344,7 +344,9 @@ test("P0-1 & P1-8: Gate 1 rejects missing src/index.mjs; Gate 4 auto-rollback re
 
 test("P0-2: poison-pill event transitions to dead after 3 attempts without infinite replay or blocking queue", async () => {
   const store = new SessionStore(":memory:");
-  const runtimeCfg = makeRuntimeConfig();
+  const runtimeCfg = makeRuntimeConfig({
+    session: { unifiedConversation: false },
+  });
   let poisonCalls = 0;
   let healthyCalls = 0;
 
@@ -383,8 +385,8 @@ test("P0-2: poison-pill event transitions to dead after 3 attempts without infin
   };
   const healthyEvent = {
     eventId: "ev_healthy_2",
-    channel: "feishu",
-    channelChatId: "chat_1",
+    channel: "webchat",
+    channelChatId: "chat_2",
     userId: "user1",
     text: "正常排队消息",
     timestamp: t0 + 100,

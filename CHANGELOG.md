@@ -2,6 +2,27 @@
 
 All notable changes to `xiangchu-agent` will be documented in this file.
 
+## [v0.1.3] - 2026-12-26
+
+### Fixed
+- **Timezone & DST correctness (`src/core/clock.mjs`, `src/core/config-loader.mjs`, `src/core/prompt-slot.mjs`, `src/core/chat-engine.mjs`)**:
+  - Removed `Asia/Urumqi` from the fixed `UTC+8` fast path so it resolves strictly via IANA (`UTC+6`).
+  - Rewrote `wallClockToUtcMs` and `computeNextWallClockInTimeZone` using offset sampling + 15-minute coarse scan + second-level binary search (`getWallClockCandidatesUtcMs`), eliminating DST spring-forward gap oscillation and fall-back overlap ambiguity.
+  - Made `loadRuntimeConfig()` smoothly fall back `wakeLoop.timezone` to `"Asia/Shanghai"` when the raw value is an unset `"${VAR_NAME}"` placeholder, while still rejecting literal `""` or invalid IANA timezone names.
+  - Migrated `formatMemoryOverviewHint()` numeric timestamps to `getDatePartsInTimeZone(..., timeZone)` (and passed `wakeLoop.timezone` from `ChatEngine`) so overview dates never drift on `TZ=UTC` hosts.
+- **Wake-loop reliability & memory flashback pagination (`src/worker/wake-loop.mjs`)**:
+  - Moved the `last_proactive_unread` gate after the `now < effectiveAutoDueAt` due-time check so polling before `next_wake_at` returns `SKIP_NOT_DUE` without premature writes.
+  - Hardened `parseWakeJson()` to reverse-scan balanced `{...}` spans, reject JSON arrays, tolerate bare newlines inside string literals, and accept pure `[SILENT]`; added a single short format-correction retry when forced closure after tool rounds fails JSON parsing.
+  - Replaced silent `catch` blocks in `_ensureLedgerFresh()` and `_loadLedgerFromDisk()` with sanitized `warn` logs, `.corrupt` backup of damaged ledger files, and preservation of the in-memory ledger instead of overwriting with `{}`.
+  - Fixed inverted daily-cap check for `normal` self-scheduled wakes (`(!isImportantCustomWake || !importantBypassLimits) && ...`) so `normal` wakes respect `dailyCap` while `important` wakes still obey `importantBypassLimits`.
+  - Anchored `SKIP_DAILY_CAP` `nextWakeAt` directly to `dailyResetAnchor` (next local midnight in `wakeLoop.timezone`).
+  - Added second-page random-offset sampling in `_sampleAutoWakeLightCue()` when total memories exceed 100, merging and deduplicating into the sampling pool.
+- **Feishu & recovery robustness (`src/channels/feishu.mjs`, `src/index.mjs`, `src/core/chat-engine.mjs`, `src/core/session-store.mjs`)**:
+  - Wired `store` into `FeishuChannel`; on `AbortError` / timeout in `handleRawEvent()`, sends a natural fallback notice (in an isolated `try/catch`) and marks the event `dead`.
+  - Preserved temp attachment files referenced by `processed_events.payload_json` in `handleRawEvent()` `finally` when the event is still `processing`.
+  - Updated `ChatEngine.recoverPendingEvents()` to detect newer `user`/`assistant` activity after `received_at` in the same session and mark stale pending events `dead` instead of replaying them out of order.
+  - Added `AND status != 'done'` guard to `SessionStore.markEventDead()`.
+
 ## [v0.1.2] - 2026-12-26
 
 ### Fixed

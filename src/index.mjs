@@ -392,6 +392,7 @@ async function main() {
         privateWorkspaceDir: () => privateWorkspace.getProtectedDirs(),
         sttPipeline,
         bookLibrary,
+        store,
         mappedUserId: staticConfig.userId,
         onInboundError: (errInfo) => {
           wakeLoop.recordError({

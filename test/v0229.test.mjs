@@ -702,10 +702,12 @@ test("v0.2.29 (6): 40 consecutive unread_skip events fold in-place without evict
 
     infoLogs.length = 0;
 
-    // 3. 40 consecutive unread_skip ticks
+    // 3. 40 consecutive due unread_skip ticks (v0.1.3: unread lock runs after due-time gate)
     const firstSkipAt = t0 + 70 * MINUTE_MS;
     for (let i = 0; i < 40; i += 1) {
-      const res = await worker.tick(firstSkipAt + i * MINUTE_MS);
+      const skipAt = firstSkipAt + i * MINUTE_MS;
+      store.upsertWakeState({ user_id: "u-fold", next_wake_at: skipAt });
+      const res = await worker.tick(skipAt);
       assert.equal(res.decision, "SKIP_UNREAD_LOCK");
     }
 

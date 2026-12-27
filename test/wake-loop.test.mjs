@@ -131,28 +131,33 @@ test("WakeLoopWorker enforces four hard brakes, wake clamping, and user message 
     assert.equal(store.getWakeState("user1")?.last_proactive_unread, true);
     assert.equal(store.getWakeState("user1")?.proactive_count_today, 1);
 
-    // Brake 3: last_proactive_unread == true blocks consecutive sends
+    // Brake 3: before dueAt -> SKIP_NOT_DUE; once dueAt arrives while last_proactive_unread == true -> SKIP_UNREAD_LOCK
     const day1240 = day1130 + 70 * 60_000;
-    const unreadRes = await worker.tick(day1240);
+    const notDueRes = await worker.tick(day1240);
+    assert.equal(notDueRes.decision, "SKIP_NOT_DUE");
+    assert.equal(spoken.length, 1);
+
+    const day1430 = day1130 + 180 * 60_000;
+    const unreadRes = await worker.tick(day1430);
     assert.equal(unreadRes.decision, "SKIP_UNREAD_LOCK");
     assert.equal(spoken.length, 1);
 
     // User replies -> clears unread lock & overrides activity (does not push back schedule)
-    worker.onUserMessage("user1", day1240);
+    worker.onUserMessage("user1", day1430 + 1000);
     assert.equal(store.getWakeState("user1")?.last_proactive_unread, false);
     assert.equal(store.getWakeState("user1")?.activity, "正在和对方聊天");
 
-    // 2nd and 3rd proactive messages on same day
-    const day1440 = day1130 + 185 * 60_000;
-    assert.equal((await worker.tick(day1440)).decision, "SPEAK");
-    worker.onUserMessage("user1", day1440 + 1000);
-    const day1750 = day1440 + 185 * 60_000;
-    assert.equal((await worker.tick(day1750)).decision, "SPEAK");
-    worker.onUserMessage("user1", day1750 + 1000);
+    // 2nd and 3rd proactive messages on same day (after unread_skip's +60m deferral)
+    const day1535 = day1430 + 65 * 60_000;
+    assert.equal((await worker.tick(day1535)).decision, "SPEAK");
+    worker.onUserMessage("user1", day1535 + 1000);
+    const day1840 = day1535 + 185 * 60_000;
+    assert.equal((await worker.tick(day1840)).decision, "SPEAK");
+    worker.onUserMessage("user1", day1840 + 1000);
 
     // Brake 4: Daily cap (3/3) blocks 4th proactive message on same day
-    const day2100 = day1750 + 185 * 60_000;
-    const capRes = await worker.tick(day2100);
+    const day2145 = day1840 + 185 * 60_000;
+    const capRes = await worker.tick(day2145);
     assert.equal(capRes.decision, "SKIP_DAILY_CAP");
     assert.equal(spoken.length, 3);
 

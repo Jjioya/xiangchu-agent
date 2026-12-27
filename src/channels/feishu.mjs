@@ -325,6 +325,63 @@ export function parseFeishuInboundPayload(payload, mappedUserId) {
 }
 
 /**
+ * 判断异常是否属于 AbortError / 超时中止类错误
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+function isAbortOrTimeoutError(err) {
+  if (!err || typeof err !== "object") {
+    return /\b(abort(?:ed)?|timeout|timed\s*out)\b|超时/i.test(String(err || ""));
+  }
+  const e = /** @type {{ name?: unknown, code?: unknown, message?: unknown, cause?: unknown }} */ (err);
+  const name = String(e.name || "");
+  const code = String(e.code || "");
+  const message = String(e.message || "");
+  if (
+    name === "AbortError" ||
+    name === "TimeoutError" ||
+    code === "ABORT_ERR" ||
+    code === "ETIMEDOUT" ||
+    code === "UND_ERR_HEADERS_TIMEOUT" ||
+    code === "UND_ERR_BODY_TIMEOUT" ||
+    code === "UND_ERR_CONNECT_TIMEOUT"
+  ) {
+    return true;
+  }
+  if (/\b(abort(?:ed)?|timeout|timed\s*out)\b|超时/i.test(message)) {
+    return true;
+  }
+  if (e.cause && e.cause !== err) {
+    return isAbortOrTimeoutError(e.cause);
+  }
+  return false;
+}
+
+/**
+ * 从 processed_events.payload_json 中提取所有引用的本地附件绝对路径（规范化后便于比对）
+ * @param {string | null | undefined} payloadJson
+ * @returns {Set<string>}
+ */
+function collectPayloadAttachmentPaths(payloadJson) {
+  /** @type {Set<string>} */
+  const paths = new Set();
+  if (!payloadJson || typeof payloadJson !== "string") return paths;
+  try {
+    const parsed = JSON.parse(payloadJson);
+    const attachments = Array.isArray(parsed?.attachments) ? parsed.attachments : [];
+    for (const att of attachments) {
+      if (!att || typeof att !== "object") continue;
+      if (typeof att.localPath === "string" && att.localPath.trim()) {
+        paths.add(path.resolve(att.localPath.trim()));
+      }
+    }
+  } catch {
+    // ignore malformed payload_json
+  }
+  return paths;
+}
+
+/**
  * 飞书通道适配器（Phase 1：支持 WebSocket 长连接与 Webhook 两种入站模式、语音降级、Open API 回话）
  */
 export class FeishuChannel {
@@ -351,6 +408,7 @@ export class FeishuChannel {
    *   maxAudioBytes?: number,
    *   sttPipeline?: import('../audio/stt-pipeline.mjs').SenseVoiceSttPipeline,
    *   bookLibrary?: import('../core/book-library.mjs').BookLibrary | null,
+   *   store?: import('../core/session-store.mjs').SessionStore | null,
    *   mappedUserId: string,
    *   fetchImpl?: typeof fetch,
    *   onInboundError?: (errInfo: { scope: string, code: string, message: string, durationMs?: number }) => void,
@@ -393,6 +451,7 @@ export class FeishuChannel {
     this.maxFileBytes = opts.maxFileBytes ?? MAX_DOCUMENT_BYTES;
     this.sttPipeline = opts.sttPipeline ?? null;
     this.bookLibrary = opts.bookLibrary ?? null;
+    this.store = opts.store ?? null;
     this.maxAudioBytes =
       opts.maxAudioBytes ??
       this.sttPipeline?.getMaxAudioBytes() ??
@@ -1334,8 +1393,48 @@ export class FeishuChannel {
         durationMs: Math.max(0, Date.now() - handleStartedAt),
         message: err instanceof Error ? err.message : String(err),
       });
+      if (isAbortOrTimeoutError(err)) {
+        if (inbound.channelChatId) {
+          try {
+            await this.send(inbound.channelChatId, {
+              type: "text",
+              text: "刚刚这边卡了一下超时没回出来，你再发我一次或者接着说就好。",
+            });
+          } catch (sendErr) {
+            this.logger.warn(
+              `[feishu] Failed to send abort/timeout fallback notice (event=${inbound.eventId}): ${sendErr instanceof Error ? sendErr.message : String(sendErr)}`
+            );
+          }
+        }
+        if (this.store && inbound.eventId) {
+          try {
+            this.store.markEventDead(inbound.eventId, this.nowFn());
+          } catch (deadErr) {
+            this.logger.warn(
+              `[feishu] Failed to mark aborted event dead (${inbound.eventId}): ${deadErr instanceof Error ? deadErr.message : String(deadErr)}`
+            );
+          }
+        }
+      }
     } finally {
+      /** @type {Set<string>} */
+      let preservedPaths = new Set();
+      if (tempPathsToClean.length > 0 && this.store && inbound.eventId) {
+        try {
+          const eventRecord = this.store.getProcessedEvent(inbound.eventId);
+          if (eventRecord?.status === "processing") {
+            preservedPaths = collectPayloadAttachmentPaths(eventRecord.payload_json);
+          }
+        } catch (checkErr) {
+          this.logger.warn(
+            `[feishu] Failed to inspect processed event before temp cleanup (${inbound.eventId}): ${checkErr instanceof Error ? checkErr.message : String(checkErr)}`
+          );
+        }
+      }
       for (const filePath of tempPathsToClean) {
+        if (preservedPaths.has(path.resolve(filePath))) {
+          continue;
+        }
         try {
           if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
         } catch {

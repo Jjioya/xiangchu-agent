@@ -35,8 +35,11 @@ const BEIJING_OFFSET_MS = 8 * HOUR_MS;
 /** 宿主默认业务时区（用于静默期、睡眠锁、自然日计数等无歧义判定） */
 export const DEFAULT_APP_TIMEZONE = "Asia/Shanghai";
 
+/** @type {Map<string, Intl.DateTimeFormat>} */
+const DATE_TIME_FORMATTER_CACHE = new Map();
+
 /**
- * 判断时区标识是否等价于固定 UTC+8（北京时间，无夏令时）
+ * 判断时区标识是否等价于固定 UTC+8（北京时间，无夏令时；不含按 IANA 走 UTC+6 的 Asia/Urumqi）
  * @param {string} tz
  * @returns {boolean}
  */
@@ -45,27 +48,51 @@ export function isFixedUtcPlus8TimeZone(tz) {
     tz === "Asia/Shanghai" ||
     tz === "Asia/Chongqing" ||
     tz === "Asia/Harbin" ||
-    tz === "Asia/Urumqi" ||
     tz === "UTC+8" ||
     tz === "+08:00"
   );
 }
 
 /**
+ * 获取缓存的 Intl.DateTimeFormat（统一走 IANA 时区数据库）
+ * @param {string} tz
+ * @returns {Intl.DateTimeFormat}
+ */
+function getDateTimeFormatter(tz) {
+  let fmt = DATE_TIME_FORMATTER_CACHE.get(tz);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    DATE_TIME_FORMATTER_CACHE.set(tz, fmt);
+  }
+  return fmt;
+}
+
+/**
  * 获取指定时间戳在北京时间（UTC+8）下的年月日、星期与时分秒
  * @param {number | null | undefined} ts
- * @returns {{ year: number, month: number, day: number, weekday: string, hour: number, minute: number, second: number } | null}
+ * @returns {{ year: number, month: number, day: number, weekday: string, weekdayIndex: number, hour: number, minute: number, second: number } | null}
  */
 export function getBeijingDateParts(ts) {
   const n = Number(ts);
   if (!Number.isFinite(n) || n <= 0) return null;
   const d = new Date(n + BEIJING_OFFSET_MS);
   if (Number.isNaN(d.getTime())) return null;
+  const weekdayIndex = d.getUTCDay();
   return {
     year: d.getUTCFullYear(),
     month: d.getUTCMonth() + 1,
     day: d.getUTCDate(),
-    weekday: SHORT_WEEKDAYS_ZH[d.getUTCDay()] || "",
+    weekday: SHORT_WEEKDAYS_ZH[weekdayIndex] || "",
+    weekdayIndex,
     hour: d.getUTCHours(),
     minute: d.getUTCMinutes(),
     second: d.getUTCSeconds(),
@@ -76,7 +103,7 @@ export function getBeijingDateParts(ts) {
  * 获取指定时间戳在目标 IANA 时区（默认 Asia/Shanghai）下的年月日、星期与时分秒
  * @param {number | null | undefined} ts
  * @param {string} [timeZone]
- * @returns {{ year: number, month: number, day: number, weekday: string, hour: number, minute: number, second: number } | null}
+ * @returns {{ year: number, month: number, day: number, weekday: string, weekdayIndex: number, hour: number, minute: number, second: number } | null}
  */
 export function getDatePartsInTimeZone(ts, timeZone = DEFAULT_APP_TIMEZONE) {
   const n = Number(ts);
@@ -86,41 +113,50 @@ export function getDatePartsInTimeZone(ts, timeZone = DEFAULT_APP_TIMEZONE) {
     return getBeijingDateParts(n);
   }
   try {
-    const fmt = new Intl.DateTimeFormat("en-US", {
-      timeZone: tz,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      weekday: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    });
-    const parts = fmt.formatToParts(new Date(n));
-    /** @type {Record<string, string>} */
-    const map = {};
+    const d = new Date(n);
+    if (Number.isNaN(d.getTime())) return null;
+    const parts = getDateTimeFormatter(tz).formatToParts(d);
+    let year = 0;
+    let month = 0;
+    let day = 0;
+    let hour = 0;
+    let minute = 0;
+    let second = 0;
     for (const part of parts) {
-      map[part.type] = part.value;
+      switch (part.type) {
+        case "year":
+          year = Number(part.value);
+          break;
+        case "month":
+          month = Number(part.value);
+          break;
+        case "day":
+          day = Number(part.value);
+          break;
+        case "hour":
+          hour = Number(part.value);
+          break;
+        case "minute":
+          minute = Number(part.value);
+          break;
+        case "second":
+          second = Number(part.value);
+          break;
+        default:
+          break;
+      }
     }
-    const year = Number(map.year);
-    const month = Number(map.month);
-    const day = Number(map.day);
-    const rawHour = Number(map.hour);
-    const hour = rawHour === 24 ? 0 : rawHour;
-    const minute = Number(map.minute);
-    const second = Number(map.second);
-    const weekdayIndexMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-    const weekdayIdx =
-      weekdayIndexMap[/** @type {keyof typeof weekdayIndexMap} */ (map.weekday)] ?? 0;
-    if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    if (hour === 24) hour = 0;
+    if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day) || !year || !month || !day) {
       return getBeijingDateParts(n);
     }
+    const weekdayIndex = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
     return {
       year,
       month,
       day,
-      weekday: SHORT_WEEKDAYS_ZH[weekdayIdx] || "",
+      weekday: SHORT_WEEKDAYS_ZH[weekdayIndex] || "",
+      weekdayIndex,
       hour: Number.isFinite(hour) ? hour : 0,
       minute: Number.isFinite(minute) ? minute : 0,
       second: Number.isFinite(second) ? second : 0,
@@ -131,46 +167,160 @@ export function getDatePartsInTimeZone(ts, timeZone = DEFAULT_APP_TIMEZONE) {
 }
 
 /**
- * 将目标时区（默认 Asia/Shanghai）下的墙上时钟 (year, month[1..12], day, hour, minute, second, ms) 转换为 UTC 毫秒时间戳
- * @param {number} year
- * @param {number} month
- * @param {number} day
- * @param {number} hour
- * @param {number} minute
- * @param {number} second
- * @param {number} ms
+ * 计算目标 IANA 时区在指定 UTC 毫秒时刻相对 UTC 的偏移量（毫秒）
+ * @param {number} utcMs
  * @param {string} [timeZone]
  * @returns {number}
  */
-function wallClockToUtcMs(
+export function getOffsetMsAt(utcMs, timeZone = DEFAULT_APP_TIMEZONE) {
+  const secAlignedUtcMs = Math.floor(utcMs / 1000) * 1000;
+  const p = getDatePartsInTimeZone(secAlignedUtcMs, timeZone);
+  if (!p) return 0;
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - secAlignedUtcMs;
+}
+
+const OFFSET_SAMPLE_HOURS = [-36, -18, -6, 0, 6, 18, 36];
+
+/**
+ * 将目标 IANA 时区下的墙钟时间解析为候选 UTC 毫秒值（升序）：
+ * - 正常时刻返回 1 个精确值；
+ * - 秋令时回拨重钟点返回 2 个精确值（升序）；
+ * - 春令时跳变缺口返回缺口后首个有效整秒时刻 `[firstValidUtcMs]`。
+ *
+ * @param {number} year
+ * @param {number} month 1~12
+ * @param {number} day 1~31（支持溢出日如 day + 1，自动按 UTC 日历归一化）
+ * @param {number} [hour]
+ * @param {number} [minute]
+ * @param {number} [second]
+ * @param {string} [timeZone]
+ * @returns {number[]}
+ */
+export function getWallClockCandidatesUtcMs(
   year,
   month,
   day,
-  hour,
-  minute,
+  hour = 0,
+  minute = 0,
+  second = 0,
+  timeZone = DEFAULT_APP_TIMEZONE
+) {
+  const tz = String(timeZone || "").trim() || DEFAULT_APP_TIMEZONE;
+  const naive = Date.UTC(year, month - 1, day, hour, minute, second);
+  if (isFixedUtcPlus8TimeZone(tz)) {
+    return [naive - BEIJING_OFFSET_MS];
+  }
+
+  const norm = new Date(naive);
+  const normY = norm.getUTCFullYear();
+  const normM = norm.getUTCMonth() + 1;
+  const normD = norm.getUTCDate();
+  const normH = norm.getUTCHours();
+  const normMin = norm.getUTCMinutes();
+  const normSec = norm.getUTCSeconds();
+
+  /** @type {Set<number>} */
+  const offsetSet = new Set();
+  for (const dh of OFFSET_SAMPLE_HOURS) {
+    offsetSet.add(getOffsetMsAt(naive + dh * HOUR_MS, tz));
+  }
+  const offsets = Array.from(offsetSet).sort((a, b) => a - b);
+
+  /** @type {Set<number>} */
+  const exactSet = new Set();
+  for (const off of offsets) {
+    const cand = naive - off;
+    const p = getDatePartsInTimeZone(cand, tz);
+    if (
+      p &&
+      p.year === normY &&
+      p.month === normM &&
+      p.day === normD &&
+      p.hour === normH &&
+      p.minute === normMin &&
+      p.second === normSec
+    ) {
+      exactSet.add(cand);
+    }
+  }
+
+  if (exactSet.size > 0) {
+    return Array.from(exactSet).sort((a, b) => a - b);
+  }
+
+  // 春令时跳变缺口：先按 15 分钟粗扫找到首个 >= 目标墙钟的时刻，再秒级二分定位首个有效时刻
+  const lo = naive - Math.max(...offsets) - MINUTE_MS;
+  const hi = naive - Math.min(...offsets) + MINUTE_MS;
+  const stepMs = 15 * MINUTE_MS;
+
+  /**
+   * @param {number} utcMs
+   * @returns {boolean}
+   */
+  const isAtOrAfterTarget = (utcMs) => {
+    const p = getDatePartsInTimeZone(utcMs, tz);
+    if (!p) return false;
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) >= naive;
+  };
+
+  let foundT = hi;
+  for (let t = lo; t <= hi; t += stepMs) {
+    if (isAtOrAfterTarget(t)) {
+      foundT = t;
+      break;
+    }
+  }
+
+  let a = Math.max(lo, foundT - stepMs);
+  let b = foundT;
+  while (a < b) {
+    const mid = Math.floor((a + b) / 2000) * 1000;
+    if (isAtOrAfterTarget(mid)) {
+      b = mid;
+    } else {
+      a = mid + 1000;
+    }
+  }
+  return [a];
+}
+
+/**
+ * 将目标时区（默认 Asia/Shanghai）下的墙上时钟 (year, month[1..12], day, hour, minute, second, ms) 转换为 UTC 毫秒时间戳：
+ * - 秋令时回拨重钟点取首次出现；
+ * - 春令时跳变缺口取缺口后首个有效时刻。
+ * 兼容 7 参数 `(y, m, d, h, min, sec, timeZone)` 与 8 参数 `(y, m, d, h, min, sec, ms, timeZone)` 调用。
+ *
+ * @param {number} year
+ * @param {number} month
+ * @param {number} day
+ * @param {number} [hour]
+ * @param {number} [minute]
+ * @param {number} [second]
+ * @param {number | string} [ms]
+ * @param {string} [timeZone]
+ * @returns {number}
+ */
+export function wallClockToUtcMs(
+  year,
+  month,
+  day,
+  hour = 0,
+  minute = 0,
   second = 0,
   ms = 0,
   timeZone = DEFAULT_APP_TIMEZONE
 ) {
-  const tz = String(timeZone || "").trim() || DEFAULT_APP_TIMEZONE;
-  const desiredUtcGuess = Date.UTC(year, month - 1, day, hour, minute, second, ms);
-  if (isFixedUtcPlus8TimeZone(tz)) {
-    return desiredUtcGuess - BEIJING_OFFSET_MS;
-  }
-  let candidate = desiredUtcGuess;
-  for (let i = 0; i < 3; i += 1) {
-    const cp = getDatePartsInTimeZone(candidate, tz);
-    if (!cp) break;
-    const gotAsUtc = Date.UTC(cp.year, cp.month - 1, cp.day, cp.hour, cp.minute, cp.second, ms);
-    const diff = desiredUtcGuess - gotAsUtc;
-    if (diff === 0) break;
-    candidate += diff;
-  }
-  return candidate;
+  const effectiveTz = typeof ms === "string" ? ms : timeZone;
+  const effectiveMs = typeof ms === "number" && Number.isFinite(ms) ? ms : 0;
+  return (
+    getWallClockCandidatesUtcMs(year, month, day, hour, minute, second, effectiveTz)[0] +
+    effectiveMs
+  );
 }
 
 /**
  * 计算目标时区（默认 Asia/Shanghai）下严格晚于 nowMs 的下一个 targetHour:targetMinute:00.000 的 UTC 毫秒时间戳
+ * 支持春令时跳变缺口（落到缺口后首个有效时刻）与秋令时回拨重钟点（按升序逐个消歧，不跳过第二次出现）
  * @param {number} nowMs
  * @param {number} targetHour
  * @param {number} [targetMinute]
@@ -184,38 +334,32 @@ export function computeNextWallClockInTimeZone(
   timeZone = DEFAULT_APP_TIMEZONE
 ) {
   const n = Number(nowMs);
+  if (!Number.isFinite(n) || n <= 0) return Number.NaN;
   const h = Math.max(0, Math.min(23, Math.trunc(Number(targetHour) || 0)));
   const m = Math.max(0, Math.min(59, Math.trunc(Number(targetMinute) || 0)));
   const tz = String(timeZone || "").trim() || DEFAULT_APP_TIMEZONE;
   const p = getDatePartsInTimeZone(n, tz);
   if (!p) return n;
 
-  if (isFixedUtcPlus8TimeZone(tz)) {
-    let targetMs = Date.UTC(p.year, p.month - 1, p.day, h, m, 0, 0) - BEIJING_OFFSET_MS;
-    if (targetMs <= n) {
-      targetMs = Date.UTC(p.year, p.month - 1, p.day + 1, h, m, 0, 0) - BEIJING_OFFSET_MS;
+  const baseDayUtc = Date.UTC(p.year, p.month - 1, p.day);
+  for (const addDays of [0, 1, 2]) {
+    const d = new Date(baseDayUtc + addDays * DAY_MS);
+    const candidates = getWallClockCandidatesUtcMs(
+      d.getUTCFullYear(),
+      d.getUTCMonth() + 1,
+      d.getUTCDate(),
+      h,
+      m,
+      0,
+      tz
+    );
+    for (const cand of candidates) {
+      if (cand > n) {
+        return cand;
+      }
     }
-    return targetMs;
   }
-
-  /** @param {number} dayOffset */
-  const resolveDayWallClock = (dayOffset) => {
-    const desiredUtcGuess = Date.UTC(p.year, p.month - 1, p.day + dayOffset, h, m, 0, 0);
-    let candidate = desiredUtcGuess;
-    for (let i = 0; i < 2; i += 1) {
-      const cp = getDatePartsInTimeZone(candidate, tz);
-      if (!cp) break;
-      const gotAsUtc = Date.UTC(cp.year, cp.month - 1, cp.day, cp.hour, cp.minute, 0, 0);
-      const diff = desiredUtcGuess - gotAsUtc;
-      if (diff === 0) break;
-      candidate += diff;
-    }
-    return candidate;
-  };
-
-  const todayTarget = resolveDayWallClock(0);
-  if (todayTarget > n) return todayTarget;
-  return resolveDayWallClock(1);
+  return Number.NaN;
 }
 
 /**

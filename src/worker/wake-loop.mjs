@@ -1869,32 +1869,177 @@ export function evaluateWakeWatchdog(params) {
 }
 
 /**
- * 从模型输出中安全提取 JSON 对象（自动剥离 <think>、DSML/XML 工具标记与代码块包裹）
+ * 将 JSON 双引号字符串内部的裸换行/制表符/控制字符安全转义，兼容大模型在 message/note 中直接换行的非严格 JSON
+ * @param {string} str
+ * @returns {string}
+ */
+function escapeBareControlCharsInJsonStrings(str) {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        out += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        out += ch;
+        inString = false;
+        continue;
+      }
+      if (ch === "\r") {
+        if (str[i + 1] === "\n") i += 1;
+        out += "\\n";
+        continue;
+      }
+      if (ch === "\n") {
+        out += "\\n";
+        continue;
+      }
+      if (ch === "\t") {
+        out += "\\t";
+        continue;
+      }
+      const code = ch.charCodeAt(0);
+      if (code < 0x20) {
+        out += `\\u${code.toString(16).padStart(4, "0")}`;
+        continue;
+      }
+      out += ch;
+    } else {
+      if (ch === '"') {
+        inString = true;
+      }
+      out += ch;
+    }
+  }
+  return out;
+}
+
+/**
+ * 尝试将候选片段解析为非数组 JSON 对象（容错字符串内裸换行；显式拒绝数组）
+ * @param {string} text
+ * @returns {{ kind: 'object', value: Record<string, any> } | { kind: 'array' } | null}
+ */
+function tryParseJsonObjectStrict(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return null;
+  for (const candidate of [trimmed, escapeBareControlCharsInJsonStrings(trimmed)]) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (Array.isArray(parsed)) return { kind: "array" };
+      if (parsed && typeof parsed === "object") {
+        return { kind: "object", value: parsed };
+      }
+      return null;
+    } catch {
+      // try escaped variant
+    }
+  }
+  return null;
+}
+
+/**
+ * 提取文本中所有平衡的 {...} 对象区间（按闭合位置正序返回，调用方倒序尝试最后一个完整对象）
+ * @param {string} text
+ * @param {boolean} stringAware
+ * @returns {Array<{ start: number, end: number }>}
+ */
+function extractBalancedBraceSpans(text, stringAware) {
+  /** @type {number[]} */
+  const stack = [];
+  /** @type {Array<{ start: number, end: number }>} */
+  const spans = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (stringAware) {
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        continue;
+      }
+    }
+    if (ch === "{") {
+      stack.push(i);
+    } else if (ch === "}" && stack.length > 0) {
+      const start = /** @type {number} */ (stack.pop());
+      spans.push({ start, end: i });
+    }
+  }
+  return spans;
+}
+
+/**
+ * 从模型输出中安全提取 JSON 对象（自动剥离 <think>、DSML/XML 工具标记与代码块包裹；
+ * 倒序提取平衡 {...}、显式拒绝数组、容错字符串内裸换行、兼容纯 [SILENT]）
  * @param {string} raw
  * @returns {Record<string, any> | null}
  */
-function parseWakeJson(raw) {
+export function parseWakeJson(raw) {
   if (!raw || typeof raw !== "string") return null;
   const stripped = stripToolCalls(stripThinking(raw)).trim();
   if (!stripped) return null;
-  const fenceMatch = stripped.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenceMatch ? fenceMatch[1].trim() : stripped;
-  try {
-    const parsed = JSON.parse(candidate);
-    return parsed && typeof parsed === "object" ? parsed : null;
-  } catch {
-    const start = candidate.indexOf("{");
-    const end = candidate.lastIndexOf("}");
-    if (start !== -1 && end > start) {
-      try {
-        const parsed = JSON.parse(candidate.slice(start, end + 1));
-        return parsed && typeof parsed === "object" ? parsed : null;
-      } catch {
-        return null;
+
+  if (/^\[SILENT\]$/i.test(stripped)) {
+    return { action: "SILENT" };
+  }
+
+  // 1. 优先倒序检查所有围栏代码块（最后一个代码块通常是最终收口 JSON）
+  const fenceRegex = /```(?:[a-zA-Z0-9_-]+)?\s*([\s\S]*?)```/g;
+  /** @type {string[]} */
+  const fencedBlocks = [];
+  let fm;
+  while ((fm = fenceRegex.exec(stripped)) !== null) {
+    const body = String(fm[1] || "").trim();
+    if (body) fencedBlocks.push(body);
+  }
+  for (let i = fencedBlocks.length - 1; i >= 0; i -= 1) {
+    const block = fencedBlocks[i];
+    if (/^\[SILENT\]$/i.test(block)) {
+      return { action: "SILENT" };
+    }
+    const direct = tryParseJsonObjectStrict(block);
+    if (direct?.kind === "object") return direct.value;
+    if (direct?.kind === "array") return null;
+  }
+
+  // 2. 尝试整体直接解析（若整体就是 JSON 数组则显式拒绝，不提取数组内对象）
+  const whole = tryParseJsonObjectStrict(stripped);
+  if (whole?.kind === "object") return whole.value;
+  if (whole?.kind === "array") return null;
+
+  // 3. 倒序提取平衡 {...} 对象（先走字符串感知扫描，若正文含未闭合引号则降级普通平衡括号扫描）
+  for (const stringAware of [true, false]) {
+    const spans = extractBalancedBraceSpans(stripped, stringAware);
+    for (let i = spans.length - 1; i >= 0; i -= 1) {
+      const { start, end } = spans[i];
+      const parsed = tryParseJsonObjectStrict(stripped.slice(start, end + 1));
+      if (parsed?.kind === "object") {
+        return parsed.value;
       }
     }
-    return null;
   }
+
+  return null;
 }
 
 /**
@@ -1976,7 +2121,7 @@ export class WakeLoopWorker {
     }
     this._ledgerMtimeMs = 0;
     /** @type {Record<string, any>} */
-    this._ledgerUsers = this._loadLedgerFromDisk();
+    this._ledgerUsers = this._loadLedgerFromDisk() || {};
   }
 
   /**
@@ -2088,32 +2233,80 @@ export class WakeLoopWorker {
       if (!fs.existsSync(this._ledgerPath)) return;
       const stat = fs.statSync(this._ledgerPath);
       if (stat.mtimeMs !== this._ledgerMtimeMs) {
-        this._ledgerUsers = this._loadLedgerFromDisk();
+        const loaded = this._loadLedgerFromDisk({ preserveExisting: true });
+        if (loaded !== null) {
+          this._ledgerUsers = loaded;
+        }
       }
-    } catch {
-      // ignore stat errors
+    } catch (err) {
+      this._logLine("warn", "wake-loop/ledger", {
+        code: "LEDGER_STAT_FAILED",
+        file: path.basename(this._ledgerPath),
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
   /**
-   * 从磁盘加载持久化唤醒账本（文件不存在或损坏时安全回落空账本）
+   * 从磁盘加载持久化唤醒账本：
+   * - 文件损坏或结构异常时输出脱敏 warn 并将坏文件备份为 .corrupt；
+   * - 刷新模式（preserveExisting: true）返回 null 保留内存旧账本，严禁用 {} 清空 important 排期与历史。
+   * @param {{ preserveExisting?: boolean }} [opts]
+   * @returns {Record<string, any> | null}
    */
-  _loadLedgerFromDisk() {
+  _loadLedgerFromDisk(opts = {}) {
+    const preserveExisting = opts.preserveExisting === true;
     if (!this._ledgerPath || !fs.existsSync(this._ledgerPath)) {
-      this._ledgerMtimeMs = 0;
-      return {};
+      if (!preserveExisting) {
+        this._ledgerMtimeMs = 0;
+      }
+      return preserveExisting ? null : {};
     }
+    let observedMtimeMs = 0;
     try {
       const stat = fs.statSync(this._ledgerPath);
+      observedMtimeMs = stat.mtimeMs;
       const raw = JSON.parse(fs.readFileSync(this._ledgerPath, "utf8"));
-      this._ledgerMtimeMs = stat.mtimeMs;
-      if (raw && typeof raw === "object" && raw.users && typeof raw.users === "object") {
+      if (
+        raw &&
+        typeof raw === "object" &&
+        !Array.isArray(raw) &&
+        raw.users &&
+        typeof raw.users === "object" &&
+        !Array.isArray(raw.users)
+      ) {
+        this._ledgerMtimeMs = stat.mtimeMs;
         return raw.users;
       }
-    } catch {
-      // ignore corrupted ledger file
+      throw new Error("Invalid wake ledger schema");
+    } catch (err) {
+      const corruptPath = `${this._ledgerPath}.corrupt`;
+      let backedUp = false;
+      try {
+        fs.renameSync(this._ledgerPath, corruptPath);
+        backedUp = true;
+      } catch {
+        try {
+          fs.copyFileSync(this._ledgerPath, corruptPath);
+          backedUp = true;
+          if (observedMtimeMs > 0) {
+            this._ledgerMtimeMs = observedMtimeMs;
+          }
+        } catch {
+          if (observedMtimeMs > 0) {
+            this._ledgerMtimeMs = observedMtimeMs;
+          }
+        }
+      }
+      this._logLine("warn", "wake-loop/ledger", {
+        code: "LEDGER_LOAD_CORRUPT",
+        file: path.basename(this._ledgerPath),
+        backupFile: backedUp ? path.basename(corruptPath) : "",
+        preservedMemory: preserveExisting,
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return preserveExisting ? null : {};
     }
-    return {};
   }
 
   /**
@@ -2672,13 +2865,47 @@ export class WakeLoopWorker {
       return null;
     }
 
+    const pageLimit = 100;
     /** @type {Array<Record<string, any>>} */
     let memoryItems = [];
     if (this.memoryClient && typeof this.memoryClient.listMemories === "function") {
       try {
-        const listRes = await this.memoryClient.listMemories({ limit: 100 });
+        const listRes = await this.memoryClient.listMemories({ limit: pageLimit, offset: 0 });
         if (listRes?.ok && Array.isArray(listRes.items)) {
-          memoryItems = listRes.items;
+          memoryItems = listRes.items.slice();
+          const rawTotal = Number(listRes.total);
+          const hasTotal = Number.isFinite(rawTotal) && rawTotal > 0;
+          const shouldFetchExtraPage =
+            (hasTotal && rawTotal > pageLimit) ||
+            (!hasTotal && listRes.items.length >= pageLimit);
+          if (shouldFetchExtraPage) {
+            const upperOffset = hasTotal
+              ? Math.max(pageLimit, Math.floor(rawTotal) - pageLimit)
+              : pageLimit * 2 - 1;
+            const randomOffset =
+              pageLimit + Math.floor(nextRand() * Math.max(1, upperOffset - pageLimit + 1));
+            try {
+              const extraRes = await this.memoryClient.listMemories({
+                limit: pageLimit,
+                offset: randomOffset,
+              });
+              if (extraRes?.ok && Array.isArray(extraRes.items) && extraRes.items.length > 0) {
+                const seen = new Set(
+                  memoryItems
+                    .map((it) => String(it?.id || it?.title || it?.snippet || "").trim())
+                    .filter(Boolean)
+                );
+                for (const extraItem of extraRes.items) {
+                  const k = String(extraItem?.id || extraItem?.title || extraItem?.snippet || "").trim();
+                  if (k && seen.has(k)) continue;
+                  if (k) seen.add(k);
+                  memoryItems.push(extraItem);
+                }
+              }
+            } catch {
+              // 补拉失败时安全回退首屏结果
+            }
+          }
         }
       } catch {
         memoryItems = [];
@@ -4342,11 +4569,11 @@ export class WakeLoopWorker {
       }
 
       if (
-        isImportantCustomWake &&
-        !importantBypassLimits &&
+        (!isImportantCustomWake || !importantBypassLimits) &&
         state.proactive_count_today >= dailyCap
       ) {
-        const nextWakeAt = now + clampWakeMinutes(maxMin, minMin, maxMin) * MINUTE_MS;
+        const dailyResetAnchor = computeNextWallClockInTimeZone(now, 0, 0, wakeTimeZone);
+        const nextWakeAt = Math.max(state.next_wake_at || 0, dailyResetAnchor);
         const reason = `已达今日主动消息上限（${dailyCap} 次）`;
         recordSkipOutcome({
           source: "self",
@@ -4421,7 +4648,19 @@ export class WakeLoopWorker {
         };
       }
 
-      // 硬刹车 ③：未读不连发锁（last_proactive_unread == true；只顺延不提前，不覆写更晚排期）
+      // 到点门禁：严格尊重 state.next_wake_at，未到下次唤醒时间不触发推理、不提前落账刷日志
+      const effectiveAutoDueAt = state.next_wake_at > 0 ? state.next_wake_at : 0;
+      if (effectiveAutoDueAt > 0 && now < effectiveAutoDueAt) {
+        return {
+          decision: "SKIP_NOT_DUE",
+          output: "[SILENT]",
+          lastWakeAt: ledger.lastWakeAt || state.last_wake_at,
+          nextWakeAt: effectiveAutoDueAt,
+          activity: state.activity,
+        };
+      }
+
+      // 硬刹车 ③：未读不连发锁（last_proactive_unread == true；移至到点门禁之后，只顺延不提前，不覆写更晚排期）
       if (state.last_proactive_unread) {
         const nextWakeAt = Math.max(
           state.next_wake_at || 0,
@@ -4447,22 +4686,10 @@ export class WakeLoopWorker {
         };
       }
 
-      // 到点门禁：严格尊重 state.next_wake_at，未到下次唤醒时间不触发推理、不提前落账刷日志
-      const effectiveAutoDueAt = state.next_wake_at > 0 ? state.next_wake_at : 0;
-      if (effectiveAutoDueAt > 0 && now < effectiveAutoDueAt) {
-        return {
-          decision: "SKIP_NOT_DUE",
-          output: "[SILENT]",
-          lastWakeAt: ledger.lastWakeAt || state.last_wake_at,
-          nextWakeAt: effectiveAutoDueAt,
-          activity: state.activity,
-        };
-      }
-
-      // 硬刹车 ④：每日主动发言上限（默认 10 条，跨天自动重置；仅到点后落账，scheduledAt 锚定次日 00:00:00 并支持同窗口折叠）
+      // 硬刹车 ④：每日主动发言上限（默认 10 条，跨天自动重置；仅到点后落账，nextWakeAt 与 scheduledAt 均锚定次日 00:00:00 并支持同窗口折叠）
       if (state.proactive_count_today >= dailyCap) {
-        const dailyCapResetAt = computeNextWallClockInTimeZone(now, 0, 0, wakeTimeZone);
-        const nextWakeAt = now + clampWakeMinutes(maxMin, minMin, maxMin) * MINUTE_MS;
+        const dailyResetAnchor = computeNextWallClockInTimeZone(now, 0, 0, wakeTimeZone);
+        const nextWakeAt = Math.max(state.next_wake_at || 0, dailyResetAnchor);
         const reason = `已达今日主动消息上限（${dailyCap} 次）`;
         recordSkipOutcome({
           source: "auto",
@@ -4470,7 +4697,7 @@ export class WakeLoopWorker {
           lastAction: "SKIP_DAILY_CAP",
           reason,
           nextWakeAt,
-          scheduledAt: dailyCapResetAt,
+          scheduledAt: dailyResetAnchor,
           dedupeSameWindow: true,
           foldSameWindow: true,
         });
@@ -4736,6 +4963,27 @@ export class WakeLoopWorker {
         }
 
         parsed = parseWakeJson(finalContent);
+
+        // 满轮强行收口后若 JSON 解析失败，追加 1 次极短纯格式修正重试；仍失败则落 parse_error
+        if (!finished && toolRoundsUsed > 0 && !parsed) {
+          const prevAssistant = String(finalContent || "").trim();
+          if (prevAssistant) {
+            conversation.push({
+              role: "assistant",
+              content: prevAssistant.slice(0, 600),
+            });
+          }
+          conversation.push({
+            role: "user",
+            content:
+              '上条回复不是合法 JSON。不要解释或加多余文字，只返回一个 JSON 对象：{"action":"SILENT"|"LEAVE_NOTE"|"SPEAK","activity":"此刻在做什么","next_wake_minutes":60,"message":"仅SPEAK填","note":"仅LEAVE_NOTE填"}',
+          });
+          const retryRes = await this.llmRouter.complete(wakeModelProfile, conversation, {
+            temperature: Math.min(wakeTemperature, 0.2),
+          });
+          finalContent = retryRes.content || "";
+          parsed = parseWakeJson(finalContent);
+        }
       } catch (err) {
         inferenceError = err instanceof Error ? err.message : String(err);
         this._logLine("error", "wake-loop/error", {

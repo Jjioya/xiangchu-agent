@@ -179,7 +179,7 @@ test("v0.1.2 (1): daily cap waits for due gate (no premature ledger/log spam for
 
     const cap1 = await worker.tick(futureDue);
     assert.equal(cap1.decision, "SKIP_DAILY_CAP");
-    assert.equal(cap1.nextWakeAt, futureDue + 180 * MINUTE_MS);
+    assert.equal(cap1.nextWakeAt, expectedMidnight);
     assert.equal(logger.infos.length, 1);
 
     const stAfter1 = worker.getWakeStatus(futureDue);
@@ -191,7 +191,7 @@ test("v0.1.2 (1): daily cap waits for due gate (no premature ledger/log spam for
     assert.equal(stAfter1.recentEvents[0].firstAt, futureDue);
     assert.equal(stAfter1.recentEvents[0].lastAt, futureDue);
 
-    // Polling 10 minutes after cap1 while nextWakeAt (13:30) is in future -> SKIP_NOT_DUE, zero new logs
+    // Polling 10 minutes after cap1 while nextWakeAt (midnight) is in future -> SKIP_NOT_DUE, zero new logs
     for (let m = 1; m <= 10; m += 1) {
       const r = await worker.tick(futureDue + m * MINUTE_MS);
       assert.equal(r.decision, "SKIP_NOT_DUE");
@@ -199,14 +199,24 @@ test("v0.1.2 (1): daily cap waits for due gate (no premature ledger/log spam for
     assert.equal(logger.infos.length, 1);
     assert.equal(worker.getWakeStatus(futureDue + 10 * MINUTE_MS).recentEvents.length, 1);
 
-    // Due again at 13:30 and 16:30 on same day -> folds in-place into same event (repeatCount = 2, then 3)
+    // If next_wake_at is manually pulled earlier on the same day, subsequent daily-cap hits still fold in-place (repeatCount = 2, then 3)
     const due2 = futureDue + 180 * MINUTE_MS;
+    store.upsertWakeState({
+      ...store.getWakeState("u-cap-fold"),
+      next_wake_at: due2,
+    });
     const cap2 = await worker.tick(due2);
     assert.equal(cap2.decision, "SKIP_DAILY_CAP");
+    assert.equal(cap2.nextWakeAt, expectedMidnight);
 
     const due3 = due2 + 180 * MINUTE_MS;
+    store.upsertWakeState({
+      ...store.getWakeState("u-cap-fold"),
+      next_wake_at: due3,
+    });
     const cap3 = await worker.tick(due3);
     assert.equal(cap3.decision, "SKIP_DAILY_CAP");
+    assert.equal(cap3.nextWakeAt, expectedMidnight);
 
     const stAfter3 = worker.getWakeStatus(due3);
     assert.equal(stAfter3.recentEvents.length, 1, "same-day daily cap hits must fold in-place");
@@ -263,7 +273,7 @@ test("v0.1.2 (2): unread_skip only defers and never shortens a later next_wake_a
     const now = Date.parse("2026-12-26T10:00:00+08:00");
     const laterStateWake = now + 180 * MINUTE_MS; // 13:00 (later than now + 60m = 11:00)
 
-    // Case A: state.next_wake_at is later than now + 60m
+    // Case A: state.next_wake_at is in the future -> due gate returns SKIP_NOT_DUE without shortening
     store.upsertWakeState({
       user_id: "u-unread-mono",
       activity: "泡茶",
@@ -280,16 +290,16 @@ test("v0.1.2 (2): unread_skip only defers and never shortens a later next_wake_a
     });
 
     const r1 = await worker.tick(now);
-    assert.equal(r1.decision, "SKIP_UNREAD_LOCK");
+    assert.equal(r1.decision, "SKIP_NOT_DUE");
     assert.equal(r1.nextWakeAt, laterStateWake);
     assert.equal(store.getWakeState("u-unread-mono")?.next_wake_at, laterStateWake);
 
-    // Case B: ledger.autoNextWakeAt is even later (14:00) while state.next_wake_at is 10:30
+    // Case B: once due (now >= state.next_wake_at), ledger.autoNextWakeAt is later (14:00) -> SKIP_UNREAD_LOCK preserves 14:00
     const laterLedgerWake = now + 240 * MINUTE_MS; // 14:00
     worker._updateLedgerEntry("u-unread-mono", { autoNextWakeAt: laterLedgerWake });
     store.upsertWakeState({
       ...store.getWakeState("u-unread-mono"),
-      next_wake_at: now + 30 * MINUTE_MS,
+      next_wake_at: now + 5 * MINUTE_MS,
     });
 
     const r2 = await worker.tick(now + 10 * MINUTE_MS);
@@ -310,7 +320,7 @@ test("v0.1.2 (2): unread_skip only defers and never shortens a later next_wake_a
 test("v0.1.2 (3): explicit timezone handling has zero 8h drift under TZ=UTC across config-loader, clock, prompt-slot, book-library, wake-loop history/body/watchdog", async () => {
   // 3a. Package version & config-loader defaults/validation
   const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "0.1.2");
+  assert.match(pkg.version, /^0\.1\.[2-9]\d*$/);
 
   const defaultCfg = createDefaultRuntimeConfig();
   assert.equal(defaultCfg.wakeLoop.timezone, "Asia/Shanghai");

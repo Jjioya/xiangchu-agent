@@ -200,14 +200,17 @@ export function formatSelfPulseHint(pulse) {
  *   total?: number,
  *   latestDate?: string,
  *   updatedAt?: string | number,
- *   items?: ReadonlyArray<{ shortDate?: string, date?: string }>
+ *   items?: ReadonlyArray<{ shortDate?: string, date?: string }>,
+ *   timeZone?: string | null
  * } | null | undefined} overview
+ * @param {string | null | undefined} [timeZone]
  * @returns {string}
  */
-export function formatMemoryOverviewHint(overview) {
+export function formatMemoryOverviewHint(overview, timeZone) {
   if (!overview || typeof overview !== "object") return "";
   if (overview.ok === false || overview.configured === false) return "";
 
+  const tz = timeZone || overview.timeZone || DEFAULT_APP_TIMEZONE;
   const items = Array.isArray(overview.items) ? overview.items : [];
   const rawTotal = Number(overview.total);
   const total =
@@ -224,11 +227,11 @@ export function formatMemoryOverviewHint(overview) {
   const extractDateMeta = (raw) => {
     if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
       const ms = raw < 1e12 ? raw * 1000 : raw;
-      const d = new Date(ms);
-      if (Number.isNaN(d.getTime())) return null;
-      const y = String(d.getFullYear());
-      const m = String(d.getMonth() + 1).padStart(2, "0");
-      const day = String(d.getDate()).padStart(2, "0");
+      const p = getDatePartsInTimeZone(ms, tz);
+      if (!p) return null;
+      const y = String(p.year);
+      const m = String(p.month).padStart(2, "0");
+      const day = String(p.day).padStart(2, "0");
       return { sortKey: `${y}-${m}-${day}`, shortDate: `${m}-${day}` };
     }
     const s = String(raw || "").trim();

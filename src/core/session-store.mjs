@@ -1182,7 +1182,7 @@ export class SessionStore {
       .prepare(`
         UPDATE processed_events
         SET status = 'dead', updated_at = ?
-        WHERE event_id = ?
+        WHERE event_id = ? AND status != 'done'
       `)
       .run(now, eventId);
   }

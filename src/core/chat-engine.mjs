@@ -690,6 +690,26 @@ export class ChatEngine {
         );
         continue;
       }
+      const receivedAt = Number(row.received_at || 0);
+      const sessionUserId = this.resolveSessionUserId(row.payload, this.getRuntimeConfig());
+      const currentSession = this.store.getCurrentSession(sessionUserId);
+      const hasNewerActivity =
+        Boolean(currentSession && receivedAt > 0) &&
+        this.store.getSessionMessages(currentSession.session_id).some(
+          (m) =>
+            (m.role === "user" || m.role === "assistant") &&
+            Number(m.created_at || 0) > receivedAt &&
+            m.event_id !== row.event_id
+        );
+      if (hasNewerActivity) {
+        this.store.markEventDead(row.event_id, this.nowFn());
+        dead += 1;
+        skipped += 1;
+        this.logger.info(
+          `[chat-engine] Skipping stale pending event ${row.event_id} (received_at=${receivedAt}): newer user/assistant message exists in session ${currentSession.session_id}; marked dead`
+        );
+        continue;
+      }
       const callbacks = opts.resolveCallbacks?.(row.payload) ?? {};
       try {
         this.logger.info(
@@ -1018,13 +1038,16 @@ export class ChatEngine {
             : listLatest
           : listLatest || statusLatest;
 
-      const hint = formatMemoryOverviewHint({
-        ok: true,
-        configured: true,
-        total: resolvedTotal,
-        ...(resolvedLatestDate ? { latestDate: resolvedLatestDate } : {}),
-        items: resolvedItems,
-      });
+      const hint = formatMemoryOverviewHint(
+        {
+          ok: true,
+          configured: true,
+          total: resolvedTotal,
+          ...(resolvedLatestDate ? { latestDate: resolvedLatestDate } : {}),
+          items: resolvedItems,
+        },
+        this.getRuntimeConfig()?.wakeLoop?.timezone
+      );
       this._homePulseCache.memoryOverview = { checkedAt: now, value: hint };
       return hint;
     } catch {
